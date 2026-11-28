@@ -14,9 +14,12 @@ namespace BlueStar
         double load,close,age;
         Vector edgeSpan;
         bool active,preview,replacingLegs;
+        public bool Finished { get { return !active && age>0.85; } }
         public bool Previewing {get {return active && preview;}}
         public double Effort {get; private set;}
         public Vector Recoil {get {return -normal*Effort;}}
+
+        public bool Uses(LegRig leg) { return Array.IndexOf(chosen,leg)>=0; }
 
         public GripPose(LegRig[] legs) {this.legs=legs;}
         public void RebindLegs(LegRig[] next)
@@ -26,8 +29,9 @@ namespace BlueStar
         }
         public void Set(Vector point,Vector outward,double weight,bool open,Vector span)
         {
-            if(!active || (preview && !open) || Vector.Multiply(normal,outward)<0.7)
-            { age=0; chosenHeading=new Vector(); }
+            if(!active || (preview && !open)) age=0;
+            if(!active || (preview && open && Vector.Multiply(normal,outward)<0.7))
+                chosenHeading=new Vector();
             active=true; preview=open; load=Math.Max(0,Math.Min(1,weight));
             anchor=point; normal=outward; edgeSpan=span;
         }
@@ -41,11 +45,22 @@ namespace BlueStar
             Vector heading=anchor-body;
             if(heading.LengthSquared<1) heading=normal;
             heading.Normalize();
-            if(chosenHeading.LengthSquared>0 && (!preview || Vector.Multiply(chosenHeading,heading)>0.87)) return;
-            chosenHeading=heading;
-            foreach(var leg in legs) leg.GripSlot=-1;
+            bool reseat=chosenHeading.LengthSquared==0 || (preview && Vector.Multiply(chosenHeading,heading)<=0.87);
+            if(reseat) chosenHeading=heading;
             for(int i=0;i<lanes.Length;i++)
             {
+                var old=chosen[i];
+                if(i>=2 && (preview || load<thresholds[i]-0.04))
+                {
+                    if(old!=null && (old.GripBlend==0 || replacingLegs))
+                    {
+                        if(!replacingLegs) old.GripSlot=-1;
+                        chosen[i]=null;
+                    }
+                    continue;
+                }
+                if(old!=null && !reseat) continue;
+                if(old!=null && !replacingLegs) ReleaseLeg(old);
                 Vector target=FootPoint(lanes[i],across);
                 LegRig best=null; double bestCost=double.MaxValue;
                 foreach(var leg in legs)
@@ -55,15 +70,20 @@ namespace BlueStar
                     if(cost<bestCost) {best=leg; bestCost=cost;}
                 }
                 // Carry planted feet across a change of skeleton. Their contact targets stay in desktop space.
-                var old=chosen[i];
-                if(replacingLegs && old!=null && old.GripSlot==i)
+                chosen[i]=best;
+                if(best==null) continue;
+                if(replacingLegs && old!=null)
                 {
                     best.GripBlend=old.GripBlend; best.GripTarget=old.GripTarget;
                 }
-                chosen[i]=best; best.GripSlot=i;
+                best.GripSlot=i;
                 best.GripTransfer=best.GripBlend>0?0.16:0;
             }
             replacingLegs=false;
+        }
+        static void ReleaseLeg(LegRig leg)
+        {
+            leg.GripSlot=-1; leg.GripBlend=0; leg.GripTransfer=0;
         }
         Vector FootPoint(double lane,Vector across)
         {
@@ -73,7 +93,7 @@ namespace BlueStar
         }
         public void Step(Vector body,double dt)
         {
-            if(!active && age>0.85) return;
+            if(Finished) return;
             age+=dt;
             double goal=active && !preview?1:0;
             close+= (goal-close)*(1-Math.Exp(-13*dt));
@@ -81,15 +101,23 @@ namespace BlueStar
             Effort+=(force-Effort)*(1-Math.Exp(-7*dt));
             Vector across=new Vector(-normal.Y,normal.X);
             if(active) Select(body,across);
-            foreach(var leg in legs)
+            for(int i=0;i<chosen.Length;i++)
             {
-                int i=leg.GripSlot;
-                bool engage=active && i>=0 && age>=0.095*i && (i<2 || (!preview &&
-                    load>=thresholds[i]-(leg.GripBlend>0?0.04:0) && chosen[i-1].GripBlend>=0.60));
+                var leg=chosen[i];
+                if(leg==null) continue;
+                bool engage=active && age>=0.095*i && (i<2 || (!preview &&
+                    load>=thresholds[i]-(leg.GripBlend>0?0.04:0) && chosen[i-1]!=null && chosen[i-1].GripBlend>=0.60));
                 // The support feet lift first. The original pair opens before the last toe lets go.
-                bool wait=!active && i>=0 && age<(i<2?0.14-0.07*i:0.025*(4-i));
+                bool wait=!active && age<(i<2?0.14-0.07*i:0.025*(4-i));
                 if(!wait) leg.GripBlend=Math.Max(0,Math.Min(1,leg.GripBlend+(engage?2.7:-3.0)*dt));
-                if(i<0 || leg.GripBlend==0) continue;
+                if(leg.GripBlend==0)
+                {
+                    if(!active)
+                    {
+                        ReleaseLeg(leg); chosen[i]=null;
+                    }
+                    continue;
+                }
                 double sign=Math.Sign(lanes[i]);
                 double lane=lanes[i]+sign*(1-close)*(i<2?9:3);
                 Vector target=FootPoint(lane,across)-normal*((1-close)*4);
@@ -104,7 +132,12 @@ namespace BlueStar
                 double turn=Math.Min(1,Math.Abs(around)/9);
                 leg.GripFoot=normal*(1-turn)+across*(sign*(0.45-0.80*close)*(1-turn)-Math.Sign(around)*turn);
             }
-            if(!active && age>0.85) Effort=0;
+            if(Finished)
+            {
+                foreach(var leg in chosen) if(leg!=null) ReleaseLeg(leg);
+                Array.Clear(chosen,0,chosen.Length);
+                Effort=0;
+            }
         }
     }
 }

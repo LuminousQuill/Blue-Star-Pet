@@ -16,7 +16,8 @@ namespace BlueStar
         public const double Release=2.32,CallTime=Release-0.79,PrepareTime=CallTime-0.30,Duration=3.10;
         readonly WaveSurface surface;
         WaveAnchor anchor;
-        bool emitted,budgetWide;
+        bool emitted,budgetWide,finished;
+        double range;
         FrameBudget budget;
         WaveSurface.Plate backdrop;
         Drawing.Rectangle requested;
@@ -136,14 +137,25 @@ namespace BlueStar
         }
         public void Advance(PetWindow pet,double seconds)
         {
+            if(finished) return;
             // A pulse can release during a monitor transition. Wait for a valid launch sample
             // and keep that sample for every direct and reflected front.
             if(!emitted && !Track(pet)) return;
+            if(!emitted && seconds>=0)
+            {
+                emitted=true;
+                range=pet.Settings.NovaRange/100.0;
+            }
+            if(emitted && (range==0 || BeyondReflections(anchor,Radius(anchor,seconds,range))))
+            {
+                surface.Dispose();
+                backdrop=null; pending=null; finished=true;
+                return;
+            }
             RequestPlate(pet);
             if(anchor.Monitor.IsEmpty || seconds<CallTime-Release) return;
-            emitted|=seconds>=0;
             if(!budget.ShouldDraw(seconds,budgetWide)) return;
-            DrawScene(surface,anchor,seconds,backdrop);
+            DrawScene(surface,anchor,seconds,backdrop,range);
             surface.Present();
         }
         internal struct FrameBudget
@@ -162,7 +174,21 @@ namespace BlueStar
                 return true;
             }
         }
-        internal static void DrawScene(WaveSurface surface,WaveAnchor anchor,double t,WaveSurface.Plate scene)
+        static double Radius(WaveAnchor anchor,double t,double range)
+        {
+            double w=anchor.Monitor.Width,h=anchor.Monitor.Height,u=t/Duration;
+            return range*(18*anchor.Scale+Math.Sqrt(w*w+h*h)*1.53*u*(1.22-0.22*u));
+        }
+        static bool BeyondReflections(WaveAnchor anchor,double radius)
+        {
+            var area=anchor.Monitor;
+            // The longest mirrored route crosses one screen span plus the longer leg on each axis.
+            double x=area.Width+Math.Max(anchor.Heart.X-area.Left,area.Right-anchor.Heart.X);
+            double y=area.Height+Math.Max(anchor.Heart.Y-area.Top,area.Bottom-anchor.Heart.Y);
+            double inner=radius-30*anchor.Scale;
+            return inner>0 && inner*inner>x*x+y*y;
+        }
+        internal static void DrawScene(WaveSurface surface,WaveAnchor anchor,double t,WaveSurface.Plate scene,double range=1)
         {
             Point c=anchor.Heart;
             double unit=anchor.Scale,body=anchor.Body.Width;
@@ -181,9 +207,8 @@ namespace BlueStar
                 return;
             }
             var area=anchor.Monitor;
-            double w=area.Width,h=area.Height;
-            double uWave=t/Duration,diagonal=Math.Sqrt(w*w+h*h);
-            double radius=18*unit+diagonal*1.53*uWave*(1.22-0.22*uWave);
+            double uWave=t/Duration;
+            double radius=Radius(anchor,t,range);
             double fade=1-IdleMotion.Ease((uWave-0.72)/0.28);
             bool singlePass=scene!=null && unit>=1 && (long)area.Width*area.Height>=4000000;
             // A reflected route cannot reach a point sooner than the direct radius does.

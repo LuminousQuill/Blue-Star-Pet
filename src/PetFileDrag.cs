@@ -128,7 +128,7 @@ namespace BlueStar
             Point anchor;
             if(ReferenceTarget(star.Paths,p,out anchor)) { PreviewReference(anchor,p); return; }
             ClearReferencePreview();
-            if(!HasReference && star.Paths.Length==1 && PinnedViewer.IsMedia(star.Paths[0]) &&
+            if(CanAddReference && star.Paths.Length==1 && PinnedViewer.IsSupportedFile(star.Paths[0]) &&
                 new Rect(0,0,ActualWidth,ActualHeight).Contains(p)) return;
             if((p-Art.Heart).Length<Math.Max((starPress-Art.Heart).Length+14,ActualWidth*0.43)) return;
             orbits.Grabbed=null; ReleaseMouseCapture();

@@ -276,11 +276,11 @@ namespace BlueStar
         protected override void OnRender(DrawingContext dc)
         {
             DrawOrbits(dc);
-            if(gripStar!=null)
+            foreach(var grip in gripStars.Values)
             {
-                dc.PushOpacity(gripOpacity);
-                dc.DrawEllipse(gripStar.Halo,null,gripPoint,16,16);
-                DrawStar(dc,gripPoint,gripStar.Color); dc.Pop();
+                dc.PushOpacity(grip.Opacity);
+                dc.DrawEllipse(grip.Star.Halo,null,grip.Point,16,16);
+                DrawStar(dc,grip.Point,grip.Star.Color); dc.Pop();
             }
             if(pointer.HasValue)
             {
@@ -306,13 +306,24 @@ namespace BlueStar
             if(gripHintPoint==point) return;
             gripHintPoint=point; InvalidateVisual();
         }
-        FileStar gripStar;
-        Point gripPoint;
-        double gripOpacity;
-        public void ShowGripStar(FileStar star,Point point,double opacity)
+        struct GripStar
         {
-            if(gripStar==star && (star==null || (gripPoint==point && gripOpacity==opacity))) return;
-            gripStar=star; gripPoint=point; gripOpacity=opacity; InvalidateVisual();
+            public FileStar Star;
+            public Point Point;
+            public double Opacity;
+        }
+        readonly Dictionary<int,GripStar> gripStars=new Dictionary<int,GripStar>();
+        public void ShowGripStar(FileStar star,Point point,double opacity,int gripId=0)
+        {
+            if(star==null)
+            {
+                if(gripStars.Remove(gripId)) InvalidateVisual();
+                return;
+            }
+            GripStar prior;
+            if(gripStars.TryGetValue(gripId,out prior) && prior.Star==star && prior.Point==point && prior.Opacity==opacity) return;
+            gripStars[gripId]=new GripStar { Star=star,Point=point,Opacity=opacity };
+            InvalidateVisual();
         }
         internal void DrawOrbits(DrawingContext dc,Rect? viewport=null)
         {

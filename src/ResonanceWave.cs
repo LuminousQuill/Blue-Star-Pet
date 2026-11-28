@@ -10,48 +10,54 @@ namespace BlueStar
 {
     sealed class ResonanceWave : Window
     {
-        public const double Duration=1.28;
+        public const double Duration=1.28,AmbientDuration=1.45;
+        readonly bool ambient;
         WaveAnchor launch;
         Drawing.Rectangle viewport,full;
-        double reach,phase=-1;
+        double start,reach,phase=-1,unit,padding;
+        static readonly Pen[] ambientBand={Stroke(96,57,172,255,5),Stroke(255,156,239,255,1.25)};
         static readonly Pen[] band={
             Stroke(28,49,131,255,28),Stroke(80,51,157,255,13),
             Stroke(196,101,220,255,5),Stroke(240,218,252,255,1.8)
         };
 
-        public ResonanceWave(Window owner,WaveAnchor anchor)
+        public ResonanceWave(Window owner,WaveAnchor anchor,double range,bool ambient=false,double unit=1)
         {
             Owner=owner; Topmost=owner.Topmost; ShowActivated=false; ShowInTaskbar=false;
             WindowStyle=WindowStyle.None; ResizeMode=ResizeMode.NoResize;
             AllowsTransparency=true; Background=Brushes.Transparent; IsHitTestVisible=false;
             Focusable=false; WindowStartupLocation=WindowStartupLocation.Manual;
-            Place(anchor);
+            this.ambient=ambient;
+            this.unit=unit;
+            Place(anchor,range);
         }
-        void Place(WaveAnchor anchor)
+        void Place(WaveAnchor anchor,double range)
         {
             launch=anchor;
-            reach=0.55*Math.Max(anchor.Monitor.Width,anchor.Monitor.Height)/anchor.Scale;
-            double extent=(reach+16)*anchor.Scale;
+            start=(ambient?31:18)*range;
+            reach=(ambient?125:0.55*Math.Max(anchor.Monitor.Width,anchor.Monitor.Height)/anchor.Scale)*range;
+            padding=ambient?4:16;
+            double extent=(Math.Max(start,reach)+padding)*unit*anchor.Scale;
             full=Drawing.Rectangle.Intersect(anchor.Monitor,Drawing.Rectangle.FromLTRB(
                 (int)Math.Floor(anchor.Heart.X-extent),(int)Math.Floor(anchor.Heart.Y-extent),
                 (int)Math.Ceiling(anchor.Heart.X+extent),(int)Math.Ceiling(anchor.Heart.Y+extent)));
-            ResizeFor(18,true);
+            ResizeFor(start,true);
         }
-        public void Emit(WaveAnchor anchor)
+        public void Emit(WaveAnchor anchor,double range)
         {
-            Place(anchor);
+            Place(anchor,range);
             phase=0;
             InvalidateVisual();
         }
         public void ShowPrepared()
         {
             Show();
-            ResizeFor(18,true);
+            ResizeFor(start,true);
         }
         void ResizeFor(double radius,bool place=false)
         {
-            double half=(reach+16)/2;
-            double extent=(radius+16<=half?half:2*half)*launch.Scale;
+            double half=(Math.Max(start,reach)+padding)/2;
+            double extent=(radius+padding<=half?half:2*half)*unit*launch.Scale;
             // Keep the screen origin stable while the compositor can still hold our previous pixels.
             var area=Drawing.Rectangle.FromLTRB(full.Left,full.Top,
                 Math.Min(full.Right,(int)Math.Ceiling(launch.Heart.X+extent)),
@@ -76,8 +82,8 @@ namespace BlueStar
         public void Advance(double seconds)
         {
             if(phase<0) return;
-            phase=Math.Min(1,Math.Max(0,seconds/Duration));
-            ResizeFor(Radius(reach,phase));
+            phase=Math.Min(1,Math.Max(0,seconds/(ambient?AmbientDuration:Duration)));
+            ResizeFor(Radius());
             InvalidateVisual();
         }
         protected override void OnSourceInitialized(EventArgs e)
@@ -93,22 +99,18 @@ namespace BlueStar
             if(!WaveClient.TryRead(source,out client)) return;
             Matrix fromScreen=client.ToScreen;
             fromScreen.Invert();
-            Matrix map=new Matrix(launch.Scale,0,0,launch.Scale,launch.Heart.X,launch.Heart.Y);
+            double scale=launch.Scale*unit;
+            Matrix map=new Matrix(scale,0,0,scale,launch.Heart.X,launch.Heart.Y);
             map.Append(fromScreen);
             dc.PushTransform(new MatrixTransform(map));
-            DrawFront(dc,new Point(),reach,phase);
+            double radius=Radius();
+            dc.PushOpacity(ambient?0.88*(1-IdleMotion.Ease((phase-0.32)/0.68)):Math.Min(1,(1-phase)/0.44));
+            foreach(var pen in ambient?ambientBand:band) dc.DrawEllipse(null,pen,new Point(),radius,radius);
+            dc.Pop();
             dc.Pop();
         }
-        static double Radius(double reach,double phase)
-        { return 18+(reach-18)*(1-Math.Pow(1-phase,1.35)); }
-        internal static void DrawFront(DrawingContext dc,Point center,double reach,double phase)
-        {
-            if(phase<0 || phase>=1) return;
-            double r=Radius(reach,phase);
-            dc.PushOpacity(Math.Min(1,(1-phase)/0.44));
-            foreach(var pen in band) dc.DrawEllipse(null,pen,center,r,r);
-            dc.Pop();
-        }
+        double Radius()
+        { return start+(reach-start)*(1-Math.Pow(1-phase,ambient?1.6:1.35)); }
         static Pen Stroke(byte alpha,byte red,byte green,byte blue,double width)
         {
             var pen=new Pen(new SolidColorBrush(Color.FromArgb(alpha,red,green,blue)),width);

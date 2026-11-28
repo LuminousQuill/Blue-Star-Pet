@@ -71,7 +71,7 @@ namespace BlueStar
             if(exiting) return;
             exiting=true; exitStart=elapsed.Elapsed.TotalSeconds; exitPresence=Art.Presence;
             StopMealLens();
-            EndReference();
+            EndAllReferences();
             audio.PlayMotion(PetCue.Disappear);
             AllowDrop=false; IsHitTestVisible=false;
             CloseStarFiles();

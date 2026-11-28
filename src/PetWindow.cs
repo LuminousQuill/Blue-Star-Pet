@@ -38,6 +38,8 @@ namespace BlueStar
         public bool Roaming { get {return (bool)this["Roaming"];} set {this["Roaming"]=value;} }
         [UserScopedSetting, DefaultSettingValue("100")]
         public int Volume { get {return (int)this["Volume"];} set {this["Volume"]=value;} }
+        [UserScopedSetting, DefaultSettingValue("100")]
+        public int NovaRange { get {return (int)this["NovaRange"];} set {this["NovaRange"]=value;} }
         [UserScopedSetting, DefaultSettingValue("NaN")]
         public double X { get {return (double)this["X"];} set {this["X"]=value;} }
         [UserScopedSetting, DefaultSettingValue("NaN")]
@@ -66,6 +68,7 @@ namespace BlueStar
         Vector velocity;
         bool coasting, releasePending;
         ResonanceWave wave;
+        ResonanceWave ambientWave;
         ResonanceWave preparedWave;
         GrandWave grandWave;
         MealLens mealLens;
@@ -131,7 +134,7 @@ namespace BlueStar
             MouseMove+=MoveFileStar;
             PreviewKeyDown+=delegate(object s,KeyEventArgs e) {
                 if(e.Key==Key.Escape && orbits.Grabbed!=null) { ReleaseMouseCapture(); e.Handled=true; }
-                else if(e.Key==Key.Escape && HasReference) { EndReference(); e.Handled=true; }
+                else if(e.Key==Key.Escape && HasReference) { EndSelectedReference(Mouse.GetPosition(this)); e.Handled=true; }
             };
             QueryCursor+=delegate(object s,QueryCursorEventArgs e) {
                 if(orbits.Grabbed!=null || orbits.Hit(e.GetPosition(this))!=null) { e.Cursor=Cursors.Hand; e.Handled=true; }
@@ -143,6 +146,7 @@ namespace BlueStar
             };
             MouseRightButtonUp+=delegate { if (!handlingDrop) OpenPanel(); };
             Settings.Volume=Math.Max(0,Math.Min(100,Settings.Volume));
+            SetNovaRange(Settings.NovaRange);
             audio=new PetAudio(Settings.Sound,Settings.Volume);
             Art.Idle.MeteorStopped+=CloseMeteor;
             roaming=Settings.Roaming;
@@ -150,7 +154,7 @@ namespace BlueStar
             FocusDuration=TimeSpan.FromMinutes(25);
             idleWait=9+idleRandom.NextDouble()*9;
             Loaded+=delegate { FitToScreen(); SetPresence(0); last=elapsed.Elapsed.TotalSeconds; audio.PlayMotion(PetCue.Appear); Art.Draw(); CompositionTarget.Rendering+=OnFrame; PollBin(null,EventArgs.Empty); binTimer.Start(); };
-            Closed+=delegate { CompositionTarget.Rendering-=OnFrame; CloseWaves(); CancelMeteor(); StopMealLens(); binTimer.Stop(); EndReference(); EndFileHover(); Persist(); audio.Dispose(); };
+            Closed+=delegate { CompositionTarget.Rendering-=OnFrame; CloseWaves(); CancelMeteor(); StopMealLens(); binTimer.Stop(); EndAllReferences(); EndFileHover(); Persist(); audio.Dispose(); };
         }
         void StopMealLens()
         {
@@ -183,6 +187,10 @@ namespace BlueStar
         {
             Settings.Volume=Math.Max(0,Math.Min(100,percent));
             audio.SetVolume(Settings.Volume);
+        }
+        public void SetNovaRange(int percent)
+        {
+            Settings.NovaRange=Math.Max(0,Math.Min(200,percent));
         }
         async void PollBin(object sender,EventArgs e)
         {
@@ -223,6 +231,7 @@ namespace BlueStar
             {
                 focusEnd=-1; Art.FocusProgress=-1;
                 ambient=now/(double)TimeSpan.TicksPerSecond; ambientReleasePending=true;
+                Art.AmbientRange=Settings.NovaRange/100.0;
                 Say("洞察完成 · 新星发来回响",5);
             }
             return gained>0;
@@ -259,6 +268,7 @@ namespace BlueStar
         }
         void CloseWaves()
         {
+            if(ambientWave!=null) { ambientWave.Close(); ambientWave=null; }
             if(wave!=null) { wave.Close(); wave=null; }
             if(preparedWave!=null) { preparedWave.Close(); preparedWave=null; }
             if(grandWave!=null) { grandWave.Close(); grandWave=null; }
@@ -542,16 +552,31 @@ namespace BlueStar
             {
                 ambientReleasePending=false;
                 audio.Play(PetCue.Ambient);
+                WaveAnchor anchor;
+                if(Art.AmbientRange>1 && WaveAnchor.TryRead(this,Art,Art.Heart,false,out anchor))
+                {
+                    if(ambientWave!=null) ambientWave.Close();
+                    ambientWave=new ResonanceWave(this,anchor,Art.AmbientRange,true,Art.ActualWidth/300);
+                    ambientWave.Emit(anchor,Art.AmbientRange);
+                    ambientWave.ShowPrepared();
+                }
+            }
+            if(ambientWave!=null)
+            {
+                double age=Art.AmbientAge-PetArt.AmbientWindup;
+                if(age<ResonanceWave.AmbientDuration) ambientWave.Advance(age);
+                else { ambientWave.Close(); ambientWave=null; }
             }
             if(callPending && Art.PulseAge>=GrandWave.PrepareTime && grandWave==null)
                 grandWave=new GrandWave(this);
-            if(releasePending && !grandPulse && preparedWave==null &&
+            double range=Settings.NovaRange/100.0;
+            if(range>0 && releasePending && !grandPulse && preparedWave==null &&
                 Art.PulseAge>=PetArt.ReleaseBeat-0.24 && Art.PulseAge<PetArt.ReleaseBeat)
             {
                 WaveAnchor anchor;
                 if(WaveAnchor.TryRead(this,Art,Art.Heart,true,out anchor))
                 {
-                    preparedWave=new ResonanceWave(this,anchor);
+                    preparedWave=new ResonanceWave(this,anchor,range);
                     preparedWave.ShowPrepared();
                 }
             }
@@ -574,11 +599,11 @@ namespace BlueStar
                     if(wave!=null) { wave.Close(); wave=null; }
                     audio.Play(PetCue.Resonance);
                     WaveAnchor anchor;
-                    if(WaveAnchor.TryRead(this,Art,Art.Heart,true,out anchor))
+                    if(range>0 && WaveAnchor.TryRead(this,Art,Art.Heart,true,out anchor))
                     {
                         wave=preparedWave;
-                        if(wave==null) { wave=new ResonanceWave(this,anchor); wave.Show(); }
-                        wave.Emit(anchor);
+                        if(wave==null) { wave=new ResonanceWave(this,anchor,range); wave.ShowPrepared(); }
+                        wave.Emit(anchor,range);
                     }
                     else if(preparedWave!=null) preparedWave.Close();
                     preparedWave=null;
@@ -599,7 +624,7 @@ namespace BlueStar
 
         void SampleMotion(double now,Point cursorPixel)
         {
-            if(referenceTether!=null) SampleReferencePress(cursorPixel);
+            if(HasReferenceTether) SampleReferencePress(cursorPixel);
             if(pressed)
             {
                 if(!physicalPress || DragButtonDown()) UpdateDragTarget(cursorPixel);
@@ -687,7 +712,7 @@ namespace BlueStar
         void Press(object sender, MouseButtonEventArgs e)
         {
             if (handlingDrop || binCommand) return;
-            if(referenceTether!=null && e.StylusDevice==null && polledReferenceDrag &&
+            if(HasReferenceTether && e.StylusDevice==null && polledReferenceDrag &&
                 (pressed || !DragButtonDown())) { e.Handled=true; return; }
             if(PressFileStar(e)) return;
             BeginPetPress(e.StylusDevice==null && mouseDownPixel.HasValue?mouseDownPixel.Value:PointToScreen(e.GetPosition(this)),e.StylusDevice==null);

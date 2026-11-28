@@ -48,6 +48,9 @@
   "screenshots": [{
     "path": "assets/preview.gif",
     "description": "碧蓝新星桌宠运行演示。"
+  }, {
+    "path": "docs/assets/instinct-nova-range.png",
+    "description": "本能 · 收容设置中的新星之声范围滑块，当前为 100%。"
   }],
   "artifacts": [{
     "path": "release-build/Blue-Star-Pet-Windows.zip",

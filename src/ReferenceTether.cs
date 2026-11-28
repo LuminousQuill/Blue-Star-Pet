@@ -20,6 +20,9 @@ namespace BlueStar
         Point localFraction,edgeFraction,resizePin,sampledFrameOrigin;
         Vector speed,remainder,viewerRate;
         bool petLeads, sizing;
+        Rect sampledBounds;
+        PinnedViewer.Gesture sampledGesture;
+        bool sampledGripSizing;
         double stretchedTime, sampleAge, desktopAge, orderAge;
         public Point Anchor { get; private set; }
         public Vector Outward { get; private set; }
@@ -37,11 +40,13 @@ namespace BlueStar
             return (vertical?normal.X:-normal.Y)>0?new Vector(lo/unit,hi/unit):new Vector(-hi/unit,-lo/unit);
         }
 
-        public ReferenceTether(PetWindow pet,PinnedViewer viewer,Point localAnchor,Vector? caughtEdge=null)
+        public ReferenceTether(PetWindow pet,PinnedViewer viewer,Point localAnchor,Vector? caughtEdge=null,bool allowPetShift=true)
         {
             this.pet=pet; this.viewer=viewer;
             petHandle=new WindowInteropHelper(pet).Handle;
             ReadPetFrame();
+            if(petFrame.IsEmpty || petFrame.Width<=0 || pet.ActualWidth<=0)
+                throw new InvalidOperationException("桌宠窗口不可用");
             if(!caughtEdge.HasValue) viewer.RestoreForPin();
             var bounds=viewer.Bounds;
             if(!Usable(bounds)) throw new InvalidOperationException("参照窗口不可用");
@@ -55,7 +60,7 @@ namespace BlueStar
                 Point contact=LocalContact(bounds);
                 localFraction=new Point(contact.X/pet.Width,contact.Y/pet.Height);
             }
-            else Arrange(bounds,localAnchor);
+            else Arrange(bounds,localAnchor,allowPetShift);
             previous=viewer.Bounds;
             if(!Usable(previous)) throw new InvalidOperationException("参照窗口已关闭");
             sampledFrameOrigin=previous.Location;
@@ -65,7 +70,8 @@ namespace BlueStar
             if(viewer.CanResize)
             {
                 grip=new ReferenceResizeGrip(pet,viewer.Handle,edgeFraction);
-                grip.Follow(previous,screens,Scale);
+                try { grip.Follow(previous,screens,Scale); }
+                catch { Dispose(); throw; }
             }
         }
 
@@ -140,7 +146,7 @@ namespace BlueStar
             var r=new Rect(new Point(),size);
             r.Offset(pin-Contact(r)); return r;
         }
-        void Arrange(Rect initial,Point anchor)
+        void Arrange(Rect initial,Point anchor,bool allowPetShift)
         {
             double scale=Scale;
             Point origin=petFrame.Location, heart=pet.Art.Heart;
@@ -164,6 +170,11 @@ namespace BlueStar
                 double petSpanY=normal.Y>0?local.Y:pet.Height-local.Y;
                 double widthLimit=work.Width-(normal.X!=0?petSpanX*scale:0);
                 double heightLimit=work.Height-(normal.Y!=0?petSpanY*scale:0);
+                if(!allowPetShift)
+                {
+                    if(normal.X!=0) widthLimit=normal.X>0?work.Right-pin.X:pin.X-work.Left;
+                    if(normal.Y!=0) heightLimit=normal.Y>0?work.Bottom-pin.Y:pin.Y-work.Top;
+                }
                 double fit=resizable?Math.Max(minFit,Math.Min(referenceFit,Math.Min(widthLimit/initial.Width,heightLimit/initial.Height))):1;
                 fit=Math.Max(0.01,fit);
                 Size size=new Size(initial.Width*fit,initial.Height*fit);
@@ -182,6 +193,7 @@ namespace BlueStar
             Rect actual=viewer.Bounds;
             if(!Usable(actual)) throw new InvalidOperationException("参照窗口不可用");
             // A native viewer may enforce a larger minimum or keep the video's aspect ratio.
+            if(!allowPetShift) return;
             Vector correction=Contact(actual)-Contact(placement);
             Rect petRect=new Rect(origin+petShift+correction,new Size(pet.Width*scale,pet.Height*scale));
             MovePet(Constrain(petRect,screens)-origin);
@@ -216,14 +228,22 @@ namespace BlueStar
             if(remaining.Length<0.7 && speed.Length<5*Scale) { remaining=new Vector(); speed=new Vector(); }
             return error-remaining;
         }
-        public bool Advance(double dt,bool draggingPet,out bool torn)
+        public int SampleGesture()
+        {
+            sampledBounds=viewer.NormalBounds;
+            if(sampledBounds.IsEmpty) return 0;
+            sampledGesture=viewer.ReadGesture(sampledBounds);
+            sampledGripSizing=grip!=null && grip.Dragging;
+            if(sampledGesture!=PinnedViewer.Gesture.None || sampledGripSizing) return 2;
+            return gripFinishing?1:0;
+        }
+        public bool Advance(double dt,bool draggingPet,bool passive,out bool torn)
         {
             torn=false;
-            Rect b=viewer.NormalBounds;
+            Rect b=sampledBounds;
             if(b.IsEmpty) return false;
-            var gesture=viewer.ReadGesture(b);
+            var gesture=sampledGesture;
             bool viewerOwnsFrame=gesture!=PinnedViewer.Gesture.None;
-            if(viewerOwnsFrame) draggingPet=pet.StopReferenceCoast();
             bool applied=awaitingPlacement && b!=requestOrigin;
             requestAge+=dt;
             if(applied || requestAge>=0.16) awaitingPlacement=false;
@@ -239,7 +259,7 @@ namespace BlueStar
             if(petFrame.IsEmpty || pet.ActualWidth<=0) return false;
             desktopAge+=dt; orderAge+=dt;
             if(desktopAge>1.5) RefreshScreens();
-            bool gripSizing=grip!=null && grip.Dragging;
+            bool gripSizing=sampledGripSizing;
             bool gripOwnsFrame=!viewerOwnsFrame && (gripSizing || gripFinishing);
             if(orderAge>0.12 && !viewerOwnsFrame && !gripOwnsFrame)
             {
@@ -247,15 +267,21 @@ namespace BlueStar
                 orderAge=0;
             }
             if(dt<=0) return true;
+            if(passive && (viewerOwnsFrame || gripOwnsFrame))
+            {
+                Anchor=LocalContact(b); Load=WindowLoad(b); previous=b;
+                if(grip!=null) grip.Follow(b,screens,Scale);
+                return true;
+            }
             double scale=Scale;
             bool sizeChanged=b.Size!=previous.Size;
-            if(gesture==PinnedViewer.Gesture.Sizing || (sizeChanged && !gripOwnsFrame && gesture!=PinnedViewer.Gesture.Moving))
+            if(!passive && (gesture==PinnedViewer.Gesture.Sizing || (sizeChanged && !gripOwnsFrame && gesture!=PinnedViewer.Gesture.Moving)))
             {
                 // The system owns native resize geometry, including corner, aspect ratio and DPI.
                 MoveWithContact(b);
                 sizing=true; stretchedTime=0; speed=remainder=viewerRate=new Vector();
             }
-            else if(gripOwnsFrame)
+            else if(!passive && gripOwnsFrame)
             {
                 if(!gripFinishing) resizePin=Contact(b);
                 gripFinishing=true;
@@ -272,20 +298,21 @@ namespace BlueStar
             }
             else
             {
-                bool userMoves=gesture==PinnedViewer.Gesture.Moving;
+                bool userMoves=!passive && gesture==PinnedViewer.Gesture.Moving;
                 Vector observed=b.Location-previous.Location;
                 bool leader=petLeads;
-                if(viewerOwnsFrame || (!applied && observed.LengthSquared>2)) leader=false;
+                if(passive) leader=true;
+                else if(viewerOwnsFrame || (!applied && observed.LengthSquared>2)) leader=false;
                 else if(draggingPet) leader=true;
                 if(leader!=petLeads || sizing) { speed=remainder=new Vector(); petLeads=leader; }
                 sizing=false;
-                if(petLeads)
+                if(petLeads && !passive)
                 {
                     // The load meets the desktop edge first. Stop the hand there as well.
                     Rect target=AtContact(Rest,b.Size);
                     MovePet(Constrain(target,screens)-target.Location);
                 }
-                else if(!viewerOwnsFrame)
+                else if(!passive && !viewerOwnsFrame)
                 {
                     // Once the user releases the frame, settle both bodies inside the work area.
                     Rect target=petFrame; target.Offset(Contact(b)-Rest);

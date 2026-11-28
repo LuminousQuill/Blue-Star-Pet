@@ -190,23 +190,29 @@ namespace BlueStar
             };
             toggle.Click+=delegate { update(true); }; update(false);
         }
+        void PercentageRow(string title,int maximum,int value,Action<int> setValue)
+        {
+            var level=Label(value+"%",12,Cyan);
+            level.Width=38; level.TextAlignment=TextAlignment.Right;
+            var slider=new Slider {Minimum=0,Maximum=maximum,Value=value,Width=132,
+                TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,
+                SmallChange=1,LargeChange=10,VerticalAlignment=VerticalAlignment.Center};
+            System.Windows.Automation.AutomationProperties.SetName(slider,title);
+            slider.ValueChanged+=delegate {
+                int percent=(int)Math.Round(slider.Value);
+                setValue(percent); level.Text=percent+"%";
+            };
+            var control=new StackPanel {Orientation=Orientation.Horizontal,MinHeight=28};
+            control.Children.Add(slider); control.Children.Add(level); Row(title,control);
+        }
         void BuildControls()
         {
             Header("本能 · 收容设置",Red,true);
             var sound=Button(pet.Settings.Sound?"开启":"关闭",delegate {});
             sound.Click+=delegate { pet.SetSound(!pet.Settings.Sound); sound.Content=pet.Settings.Sound?"开启":"关闭"; };
             Row("互动音效",sound);
-            var level=Label(pet.Settings.Volume+"%",12,Cyan);
-            level.Width=38; level.TextAlignment=TextAlignment.Right;
-            var slider=new Slider {Minimum=0,Maximum=100,Value=pet.Settings.Volume,Width=132,
-                TickFrequency=1,IsSnapToTickEnabled=true,IsMoveToPointEnabled=true,
-                SmallChange=1,LargeChange=10,VerticalAlignment=VerticalAlignment.Center};
-            System.Windows.Automation.AutomationProperties.SetName(slider,"总音量");
-            slider.ValueChanged+=delegate {
-                pet.SetVolume((int)Math.Round(slider.Value)); level.Text=pet.Settings.Volume+"%";
-            };
-            var volume=new StackPanel {Orientation=Orientation.Horizontal,MinHeight=28};
-            volume.Children.Add(slider); volume.Children.Add(level); Row("总音量",volume);
+            PercentageRow("总音量",100,pet.Settings.Volume,pet.SetVolume);
+            PercentageRow("新星之声范围",200,pet.Settings.NovaRange,pet.SetNovaRange);
             var top=Button(pet.Settings.Pinned?"开启":"关闭",delegate {});
             top.Click+=delegate { pet.SetPinned(!pet.Settings.Pinned); Topmost=pet.Topmost;
                 top.Content=pet.Settings.Pinned?"开启":"关闭"; };

@@ -144,8 +144,8 @@ namespace BlueStar
                 limbs.Sort((a,b)=>Math.Atan2(a.RestToe.X,a.RestToe.Y).CompareTo(Math.Atan2(b.RestToe.X,b.RestToe.Y)));
             for(int i=0;i<limbs.Count;i++)
                 limbs[layout==1?i:crownSpokes[i]].SetBurstSpoke((2.0*(i+0.5)/limbs.Count-1)*Math.PI);
-            if(grip==null) grip=new GripPose(legs);
-            else grip.RebindLegs(legs);
+            foreach(var pose in grips.Values) pose.RebindLegs(legs);
+            foreach(var pose in releasingGrips) pose.RebindLegs(legs);
             uv.Freeze(); indices.Freeze(); guardIndices.Freeze(); whole.Freeze();
             rearTriangles=indices; wholeTriangles=whole; guardRaised=layout==2;
             if(layout==1) guardMesh.Positions=null;

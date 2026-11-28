@@ -20,6 +20,11 @@ namespace BlueStar
             StringComparer.OrdinalIgnoreCase);
 
         public static bool IsMedia(string path) { return !String.IsNullOrEmpty(path) && media.Contains(Path.GetExtension(path)); }
+        static readonly HashSet<string> text=new HashSet<string>(
+            ".txt .json .jsonc .md .markdown .log .csv .tsv .xml .yaml .yml .ini .toml".Split(' '),
+            StringComparer.OrdinalIgnoreCase);
+        static bool IsText(string path) { return !String.IsNullOrEmpty(path) && text.Contains(Path.GetExtension(path)); }
+        public static bool IsSupportedFile(string path) { return IsMedia(path) || IsText(path); }
 
         public IntPtr Handle { get; private set; }
         readonly uint pid,thread;
@@ -63,15 +68,15 @@ namespace BlueStar
                 EnumChildWindows(Handle,delegate(IntPtr child,IntPtr arg) {
                     if(ClassName(child)!="Windows.UI.Core.CoreWindow") return true;
                     uint childPid; GetWindowThreadProcessId(child,out childPid);
-                    match=IsOpenMediaProcess(childPid,cls);
+                    match=IsCatchableProcess(childPid,cls,Title(Handle));
                     return !match;
                 },IntPtr.Zero);
                 return match;
             }
-            return IsOpenMediaProcess(pid,cls);
+            return IsCatchableProcess(pid,cls,Title(Handle));
         }
 
-        static bool IsOpenMediaProcess(uint process,string cls)
+        static bool IsCatchableProcess(uint process,string cls,string title)
         {
             IntPtr h=OpenProcess(0x1000,false,process);
             if(h==IntPtr.Zero) return false;
@@ -87,21 +92,78 @@ namespace BlueStar
             string name=Path.GetFileNameWithoutExtension(path).ToLowerInvariant();
             if(name=="explorer") return cls=="CabinetWClass" || cls=="ExploreWClass";
             if(BrowserOrShell(name)) return false;
+            if(IsTextEditor(name)) return DocumentCaption(title).Length!=0;
             return IsDedicatedViewer(name,appId) || HasMediaProductIdentity(appId,path);
         }
 
-        public static Task<PinnedViewer> OpenAsync(string path)
+        static bool IsTextEditor(string image)
+        {
+            switch(image.ToLowerInvariant())
+            {
+                case "notepad": case "notepad++": case "code": case "code - insiders":
+                case "vscodium": case "sublime_text": return true;
+                default: return false;
+            }
+        }
+
+        static readonly string[] captionSeparators={" - "," — "," – "," | "," :: "," • "};
+
+        static string TextCaption(string title)
+        {
+            // Editors put the active document first, optionally preceded by an unsaved marker.
+            return title.Trim().TrimStart('*','●',' ').TrimEnd();
+        }
+
+        static string DocumentCaption(string title)
+        {
+            title=TextCaption(title);
+            if(EndsWithTextExtension(title)) return title;
+            int documentEnd=0;
+            foreach(string separator in captionSeparators)
+                for(int end=title.IndexOf(separator,StringComparison.Ordinal);end>=0;
+                    end=title.IndexOf(separator,end+separator.Length,StringComparison.Ordinal))
+                    if(end>documentEnd && EndsWithTextExtension(title.Substring(0,end))) documentEnd=end;
+            return title.Substring(0,documentEnd);
+        }
+
+        static bool EndsWithTextExtension(string caption)
+        {
+            int dot=caption.LastIndexOf('.');
+            return dot>0 && text.Contains(caption.Substring(dot));
+        }
+
+        static bool NamesTextFile(string title,string path)
+        {
+            string caption=DocumentCaption(title);
+            return String.Equals(caption,path,StringComparison.OrdinalIgnoreCase) ||
+                String.Equals(caption,Path.GetFileName(path),StringComparison.OrdinalIgnoreCase);
+        }
+
+        internal sealed class TextWindowInUseException : IOException
+        {
+            public TextWindowInUseException() : base("请将标签页拖成独立窗口后再钉住") { }
+        }
+
+        public static Task<PinnedViewer> OpenAsync(string path,IntPtr[] attachedHandles=null)
         {
             return Task.Run(delegate {
-                if(!IsMedia(path)) throw new IOException("不支持的媒体文件类型。");
-                if(!File.Exists(path)) throw new FileNotFoundException("媒体文件不存在。",path);
+                if(!IsSupportedFile(path)) throw new IOException("不支持的文件类型。");
+                if(!File.Exists(path)) throw new FileNotFoundException("文件不存在。",path);
+                if(IsText(path)) return OpenText(Path.GetFullPath(path),attachedHandles);
+                path=Path.GetFullPath(path);
                 string ext=Path.GetExtension(path);
                 string appId=Association(ext,21),exe=Association(ext,2);
+                bool separate=ViewerIsAttached(attachedHandles,exe,appId);
+                if(separate && (!IsExecutable(exe) || !String.Equals(Path.GetFileName(exe),"vlc.exe",StringComparison.OrdinalIgnoreCase)))
+                    throw new IOException("查看器可能会复用已夹住的窗口，请另开独立窗口后再钉住");
                 var before=new Dictionary<IntPtr,string>();
                 EnumWindows(delegate(IntPtr w,IntPtr unused) { before[w]=Title(w); return true; },IntPtr.Zero);
                 uint launched=0;
                 // A shell activation can succeed with no process handle (single-instance players and packaged apps).
-                using(var process=Process.Start(new ProcessStartInfo(Path.GetFullPath(path)) {UseShellExecute=true}))
+                var launch=separate
+                    ?new ProcessStartInfo(exe,"--no-one-instance --no-one-instance-when-started-from-file "+QuoteFile(path)) {UseShellExecute=false}
+                    :new ProcessStartInfo(path) {UseShellExecute=true};
+                using(var process=Process.Start(launch))
                     if(process!=null) launched=(uint)process.Id;
                 if(appId.Length==0 && BrowserOrShell(Path.GetFileNameWithoutExtension(exe))) return null;
                 bool chromiumMedia=HasMediaProductIdentity(appId,exe);
@@ -111,13 +173,120 @@ namespace BlueStar
                 var elapsed=Stopwatch.StartNew();
                 do
                 {
-                    IntPtr candidate=FindViewer(path,appId,exe,launched,before,chromiumMedia);
+                    IntPtr candidate=FindViewer(path,appId,exe,launched,before,chromiumMedia,attachedHandles);
                     if(candidate!=last) { last=candidate; stable.Restart(); }
                     if(last!=IntPtr.Zero && stable.ElapsedMilliseconds>=450) return new PinnedViewer(last);
                     Thread.Sleep(120);
                 } while(elapsed.ElapsedMilliseconds<9000);
                 return null;
             });
+        }
+
+        const string NotepadAppId="Microsoft.WindowsNotepad_8wekyb3d8bbwe!App";
+
+        static bool IsExecutable(string exe)
+        {
+            return Path.IsPathRooted(exe) && File.Exists(exe) &&
+                String.Equals(Path.GetExtension(exe),".exe",StringComparison.OrdinalIgnoreCase);
+        }
+
+        static PinnedViewer OpenText(string path,IntPtr[] attachedHandles)
+        {
+            string exe=Association(Path.GetExtension(path),2);
+            string systemNotepad=Path.Combine(Environment.SystemDirectory,"notepad.exe");
+            string name=Path.GetFileNameWithoutExtension(exe).ToLowerInvariant();
+            if(IsExecutable(exe) && IsTextEditor(name) && name!="notepad")
+            {
+                string option="";
+                if(ViewerIsAttached(attachedHandles,exe,""))
+                {
+                    if(name=="notepad++") option="-multiInst -nosession ";
+                    else if(name=="code" || name=="code - insiders" || name=="vscodium") option="--new-window ";
+                    else option=null;
+                }
+                if(option!=null)
+                {
+                    var viewer=OpenTextWith(path,exe,"",option,attachedHandles);
+                    if(viewer!=null) return viewer;
+                }
+            }
+            if(ViewerIsAttached(attachedHandles,systemNotepad,NotepadAppId)) throw new TextWindowInUseException();
+            return OpenTextWith(path,systemNotepad,NotepadAppId,"",attachedHandles);
+        }
+
+        static bool ViewerIsAttached(IntPtr[] handles,string exe,string appId)
+        {
+            if(handles==null) return false;
+            foreach(IntPtr w in handles)
+            {
+                if(ClassName(w)=="ApplicationFrameWindow")
+                {
+                    string image;
+                    if(MatchesApplicationFrame(w,appId,exe,out image)) return true;
+                    continue;
+                }
+                uint pid; GetWindowThreadProcessId(w,out pid);
+                string name;
+                if(pid!=0 && MatchesProcess(pid,appId,exe,0,out name)) return true;
+            }
+            return false;
+        }
+
+        static string QuoteFile(string path)
+        {
+            // A Windows file name cannot contain a quote or end with a directory separator.
+            return "\""+path+"\"";
+        }
+
+        static PinnedViewer OpenTextWith(string path,string exe,string appId,string option,IntPtr[] attachedHandles)
+        {
+            var before=new Dictionary<IntPtr,string>();
+            EnumWindows(delegate(IntPtr w,IntPtr unused) { before[w]=Title(w); return true; },IntPtr.Zero);
+            IntPtr previousForeground=GetForegroundWindow();
+            try
+            {
+                using(Process.Start(new ProcessStartInfo(exe,option+QuoteFile(path)) {UseShellExecute=false})) {}
+            }
+            catch(System.ComponentModel.Win32Exception) { return null; }
+
+            var stable=new Stopwatch();
+            var elapsed=Stopwatch.StartNew();
+            IntPtr last=IntPtr.Zero;
+            do
+            {
+                IntPtr candidate=FindTextViewer(path,exe,appId,before,previousForeground,attachedHandles);
+                if(candidate!=last) { last=candidate; stable.Restart(); }
+                if(last!=IntPtr.Zero && stable.ElapsedMilliseconds>=450) return new PinnedViewer(last);
+                Thread.Sleep(120);
+            } while(elapsed.ElapsedMilliseconds<9000);
+            return null;
+        }
+
+        static IntPtr FindTextViewer(string path,string exe,string appId,Dictionary<IntPtr,string> before,
+            IntPtr previousForeground,IntPtr[] attachedHandles)
+        {
+            IntPtr best=IntPtr.Zero,foreground=GetForegroundWindow();
+            int bestScore=0;
+            int matchingWindows=0;
+            EnumWindows(delegate(IntPtr w,IntPtr unused) {
+                if(attachedHandles!=null && Array.IndexOf(attachedHandles,w)>=0) return true;
+                if(!IsWindowVisible(w) || GetWindow(w,4)!=IntPtr.Zero || (GetWindowLong(w,-20)&0x80)!=0) return true;
+                int cloaked;
+                if(DwmGetWindowAttribute(w,14,out cloaked,4)==0 && cloaked!=0) return true;
+                string title=Title(w),previous;
+                bool fresh=!before.TryGetValue(w,out previous);
+                if(!NamesTextFile(title,path)) return true;
+                uint process; GetWindowThreadProcessId(w,out process);
+                string image;
+                if(!MatchesProcess(process,appId,exe,0,out image) || !IsTextEditor(image)) return true;
+                matchingWindows++;
+                if(!fresh && title==previous && (w!=foreground || w==previousForeground)) return true;
+                int score=fresh?3:title!=previous?2:1;
+                if(score>bestScore) { best=w; bestScore=score; }
+                else if(score==bestScore) best=IntPtr.Zero;
+                return true;
+            },IntPtr.Zero);
+            return bestScore==1 && matchingWindows!=1?IntPtr.Zero:best;
         }
 
         static string Association(string ext,uint field)
@@ -127,12 +296,14 @@ namespace BlueStar
             return AssocQueryString(0,field,ext,null,value,ref length)==0?value.ToString():"";
         }
 
-        static IntPtr FindViewer(string path,string appId,string exe,uint launched,Dictionary<IntPtr,string> before,bool chromiumMedia)
+        static IntPtr FindViewer(string path,string appId,string exe,uint launched,Dictionary<IntPtr,string> before,bool chromiumMedia,
+            IntPtr[] attachedHandles)
         {
             IntPtr best=IntPtr.Zero,foreground=GetForegroundWindow();
             int bestScore=0;
             string file=Path.GetFileName(path);
             EnumWindows(delegate(IntPtr w,IntPtr unused) {
+                if(attachedHandles!=null && Array.IndexOf(attachedHandles,w)>=0) return true;
                 if(!IsWindowVisible(w) || GetWindow(w,4)!=IntPtr.Zero || (GetWindowLong(w,-20)&0x80)!=0) return true;
                 int cloaked;
                 if(DwmGetWindowAttribute(w,14,out cloaked,4)==0 && cloaked!=0) return true;
@@ -145,19 +316,7 @@ namespace BlueStar
                 string image;
                 if(cls=="ApplicationFrameWindow")
                 {
-                    // Classic UWP windows belong to ApplicationFrameHost; their CoreWindow belongs to the app.
-                    if(String.IsNullOrEmpty(appId)) return true;
-                    image="";
-                    bool found=false;
-                    EnumChildWindows(w,delegate(IntPtr child,IntPtr arg) {
-                        if(ClassName(child)!="Windows.UI.Core.CoreWindow") return true;
-                        uint childPid; GetWindowThreadProcessId(child,out childPid);
-                        string childImage;
-                        found=MatchesProcess(childPid,appId,"",0,out childImage);
-                        if(found) image=childImage;
-                        return !found;
-                    },IntPtr.Zero);
-                    if(!found) return true;
+                    if(!MatchesApplicationFrame(w,appId,"",out image)) return true;
                 }
                 else if(!MatchesProcess(process,appId,exe,chromium?0:launched,out image)) return true;
                 if(BrowserOrShell(image)) return true;
@@ -175,6 +334,23 @@ namespace BlueStar
                 return true;
             },IntPtr.Zero);
             return best;
+        }
+
+        static bool MatchesApplicationFrame(IntPtr w,string appId,string exe,out string image)
+        {
+            // Classic UWP frames belong to ApplicationFrameHost; their CoreWindow belongs to the app.
+            string matchedImage="";
+            if(appId.Length!=0 || exe.Length!=0)
+                EnumChildWindows(w,delegate(IntPtr child,IntPtr arg) {
+                    if(ClassName(child)!="Windows.UI.Core.CoreWindow") return true;
+                    uint childPid; GetWindowThreadProcessId(child,out childPid);
+                    string childImage;
+                    if(!MatchesProcess(childPid,appId,exe,0,out childImage)) return true;
+                    matchedImage=childImage;
+                    return false;
+                },IntPtr.Zero);
+            image=matchedImage;
+            return image.Length!=0;
         }
 
         static bool NamesFile(string title,string file)
@@ -202,6 +378,7 @@ namespace BlueStar
         static bool MatchesProcess(uint process,string appId,string exe,uint launched,out string name)
         {
             name="";
+            if(appId.Length==0 && exe.Length==0 && launched==0) return false;
             IntPtr h=OpenProcess(0x1000,false,process);
             if(h==IntPtr.Zero) return false;
             try

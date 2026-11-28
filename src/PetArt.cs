@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
@@ -19,7 +20,10 @@ namespace BlueStar
         Point3D[] positions;
         Point3DCollection sparePositions;
         LegRig[] legs;
-        GripPose grip;
+        readonly Dictionary<int,GripPose> grips=new Dictionary<int,GripPose>();
+        readonly List<GripPose> releasingGrips=new List<GripPose>();
+        double gripEffort;
+        Vector gripRecoil;
         Point? gripPointer;
         Point gripSnap;
         double lastGripFrame;
@@ -35,7 +39,7 @@ namespace BlueStar
         readonly Effects behind,front;
         public double Time { get; set; }
         public double AimX,AimY,Attention,Gravity,PulseAge=10,MealAge=10,EjectAge=10,Seal;
-        public double HoverWeight,MealWeight,AmbientAge=10;
+        public double HoverWeight,MealWeight,AmbientAge=10,AmbientRange=1;
         public const double AmbientWindup=0.95;
         double mealStarted=double.NegativeInfinity,mealFrom,shellExtra,previousGravity;
         double twitchStarted=double.NegativeInfinity,twitchAmplitude,twitchDuration,twitchFrom,twitchEchoEnd;
@@ -203,7 +207,7 @@ namespace BlueStar
             double footTuck=Math.Max(closed,resonanceTuck);
             fold+=0.93*closed+tuck*0.45-expel*0.28;
             fold+=drawIn*(0.09+0.12*HoverWeight)+gather*0.42-unfurl*0.19;
-            double drift=(1-0.82*Idle.Still)*(1-0.50*grip.Effort);
+            double drift=(1-0.82*Idle.Still)*(1-0.50*gripEffort);
             fold+=0.48*pinch;
             double breath=1+0.009*drift*Math.Sin(Time*2.1);
             double tilt=drift*0.034*Math.Sin(Time*0.94)+AimX*0.14+DragLean;
@@ -229,11 +233,11 @@ namespace BlueStar
             starOffset=(distantGaze+(mouseGaze-distantGaze)*Ease(Idle.Turn))*Idle.Look+lead*5.6+blinkLean*7;
             starOffset+=Idle.Direction*(8*Idle.FanGaze);
             starOffset.Y+=7*gesture.Pitch;
-            grip.Step(new Vector(cx,cy),Math.Max(0,Math.Min(0.13,Time-lastGripFrame)));
+            StepGrips(new Vector(cx,cy),Math.Max(0,Math.Min(0.13,Time-lastGripFrame)));
             lastGripFrame=Time;
-            Vector braceShift=grip.Recoil*(7.6+1.6*Math.Sin(Time*5.2));
+            Vector braceShift=gripRecoil*(7.6+1.6*Math.Sin(Time*5.2));
             cx+=braceShift.X; cy+=braceShift.Y;
-            starOffset+=grip.Recoil*3.4;
+            starOffset+=gripRecoil*3.4;
             Vector sag=Idle.SagAt(Idle.Age);
             Vector sagRoot=sag*0.90;
             double bank=Idle.BankAt(Idle.Age-0.18);
@@ -246,7 +250,7 @@ namespace BlueStar
             CoreSize=breath+charge*(0.15+0.15*heartbeat)+0.29*flare+MealShellExtra(drawIn*(0.10+0.19*HoverWeight))
                 -gather*0.17+unfurl*0.23-tuck*0.22+expel*0.34;
             if(legLayout==2) CoreSize*=0.80;
-            CoreSize*=1-0.042*grip.Effort;
+            CoreSize*=1-0.042*gripEffort;
             CoreSize*=1+0.18*draw-0.57*pinch+0.23*strike;
             coreAspect*=1+0.08*draw-0.19*pinch+0.10*strike;
             CoreSize*=1-0.16*gesture.Pitch;
@@ -270,7 +274,7 @@ namespace BlueStar
             }
             CoreLight+=0.75*pinch+0.48*strike;
             // The resting legs keep their own sway while a gust slowly tilts the core.
-            CoreTilt=(tilt+Idle.CoreAngle(AimX*0.14)+0.095*bank+coreShift.X*0.012+grip.Recoil.X*0.09)*180/Math.PI;
+            CoreTilt=(tilt+Idle.CoreAngle(AimX*0.14)+0.095*bank+coreShift.X*0.012+gripRecoil.X*0.09)*180/Math.PI;
             chartFocus=chartReturn=0;
             if(Idle.Act==IdleAct.Constellation)
             {
@@ -360,12 +364,13 @@ namespace BlueStar
             local=inverse.Transform(local); local.X/=coreAspect;
             return Effects.HeartShape.FillContains((Point)local) && (!guardRaised || HitLegMesh(point,guardView,guardMesh)<0);
         }
-        public int LegAt(Point point)
+        public int LegAt(Point point) { return LegAt(point,false,null); }
+        int LegAt(Point point,bool gripOnly,GripPose preview)
         {
-            int top=guardRaised?HitLegMesh(point,guardView,guardMesh):-1;
-            return top>=0?top:HitLegMesh(point,legView,mesh);
+            int top=guardRaised?HitLegMesh(point,guardView,guardMesh,gripOnly,preview):-1;
+            return top>=0?top:HitLegMesh(point,legView,mesh,gripOnly,preview);
         }
-        int HitLegMesh(Point point,Viewport3D view,MeshGeometry3D skin)
+        int HitLegMesh(Point point,Viewport3D view,MeshGeometry3D skin,bool gripOnly=false,GripPose preview=null)
         {
             int frontmost=-1;
             double nearest=double.PositiveInfinity;
@@ -373,6 +378,9 @@ namespace BlueStar
                 var ray=hit as RayMeshGeometry3DHitTestResult;
                 if(ray!=null && ray.MeshHit==skin)
                 {
+                    int index=ray.VertexIndex1/LegRig.VertexCount;
+                    if(gripOnly && legs[index].GripSlot>=0 && (preview==null || !preview.Uses(legs[index])))
+                        return HitTestResultBehavior.Continue;
                     var uv=skin.TextureCoordinates;
                     Point a=uv[ray.VertexIndex1],b=uv[ray.VertexIndex2],c=uv[ray.VertexIndex3];
                     Point tex=a+(b-a)*ray.VertexWeight2+(c-a)*ray.VertexWeight3;
@@ -381,7 +389,7 @@ namespace BlueStar
                     if(ray.DistanceToRayOrigin<nearest && atlasAlpha[y*atlasWidth+x]>=32)
                     {
                         nearest=ray.DistanceToRayOrigin;
-                        frontmost=ray.VertexIndex1/LegRig.VertexCount;
+                        frontmost=index;
                     }
                 }
                 return HitTestResultBehavior.Continue;
@@ -393,9 +401,10 @@ namespace BlueStar
             anchor=local;
             double unit=ActualWidth/300;
             if(unit<=0 || InsideHeart(local) || local.X<0 || local.Y<0 || local.X>ActualWidth || local.Y>ActualHeight) return false;
-            if(grip.Previewing && gripPointer.HasValue && (local-gripPointer.Value).Length<=12*unit)
+            GripPose preview;
+            if(grips.TryGetValue(0,out preview) && preview.Previewing && gripPointer.HasValue && (local-gripPointer.Value).Length<=12*unit)
             { anchor=gripSnap; return true; }
-            if(LegAt(local)<0)
+            if(!GripLegAt(local))
             {
                 // The dragged star has a visible footprint. Its rim may touch a narrow
                 // ankle even when the cursor itself is over a gap between the legs.
@@ -404,7 +413,7 @@ namespace BlueStar
                 {
                     double angle=i*Math.PI/4;
                     Vector direction=new Vector(Math.Cos(angle),Math.Sin(angle));
-                    touching=LegAt(local+direction*(7*unit))>=0 || LegAt(local+direction*(14*unit))>=0;
+                    touching=GripLegAt(local+direction*(7*unit)) || GripLegAt(local+direction*(14*unit));
                 }
                 if(!touching) return false;
             }
@@ -415,14 +424,57 @@ namespace BlueStar
             anchor=Heart+ray*(Math.Max(77*unit,Math.Min(ray.Length,101*unit))/ray.Length);
             gripPointer=local; gripSnap=anchor; return true;
         }
-        public void SetGrip(Point localAnchor,Vector outward,double load,bool preview,Vector? edgeSpan=null)
+        bool GripLegAt(Point local)
         {
-            if(ActualWidth<=0 || outward.LengthSquared<0.0001) { ClearGrip(); return; }
+            GripPose preview;
+            grips.TryGetValue(0,out preview);
+            return LegAt(local,true,preview)>=0;
+        }
+        public void SetGrip(Point localAnchor,Vector outward,double load,bool preview,Vector? edgeSpan=null,int gripId=0)
+        {
+            if(ActualWidth<=0 || outward.LengthSquared<0.0001) { ClearGrip(gripId); return; }
+            GripPose pose;
+            if(!grips.TryGetValue(gripId,out pose)) grips.Add(gripId,pose=new GripPose(legs));
             outward.Normalize();
-            grip.Set((localAnchor-new Point(ActualWidth/2,ActualHeight/2))*(300/ActualWidth),outward,load,preview,
+            pose.Set((localAnchor-new Point(ActualWidth/2,ActualHeight/2))*(300/ActualWidth),outward,load,preview,
                 edgeSpan??new Vector(double.NegativeInfinity,double.PositiveInfinity));
         }
-        public void ClearGrip() { grip.Clear(); gripPointer=null; }
+        public void PromoteGrip(int gripId)
+        {
+            GripPose preview;
+            if(gripId==0 || grips.ContainsKey(gripId) || !grips.TryGetValue(0,out preview)) return;
+            grips.Remove(0); grips.Add(gripId,preview); gripPointer=null;
+        }
+        public void ClearGrip(int gripId=0)
+        {
+            GripPose pose;
+            if(grips.TryGetValue(gripId,out pose))
+            {
+                grips.Remove(gripId); pose.Clear(); releasingGrips.Add(pose);
+            }
+            if(gripId==0) gripPointer=null;
+        }
+        void StepGrips(Vector body,double dt)
+        {
+            gripEffort=0; gripRecoil=new Vector();
+            for(int i=releasingGrips.Count-1;i>=0;i--)
+            {
+                var pose=releasingGrips[i];
+                StepGrip(pose,body,dt);
+                if(pose.Finished) releasingGrips.RemoveAt(i);
+            }
+            GripPose preview;
+            foreach(var pair in grips)
+                if(pair.Key!=0) StepGrip(pair.Value,body,dt);
+            if(grips.TryGetValue(0,out preview)) StepGrip(preview,body,dt);
+            gripEffort=Math.Min(1,gripEffort);
+            if(gripRecoil.LengthSquared>1) gripRecoil.Normalize();
+        }
+        void StepGrip(GripPose pose,Vector body,double dt)
+        {
+            pose.Step(body,dt);
+            gripEffort+=pose.Effort; gripRecoil+=pose.Recoil;
+        }
         public bool TryWindowContact(Rect frame,out Point touch,out Vector inward,bool holding=false)
         {
             touch=new Point(); inward=new Vector();
@@ -431,6 +483,7 @@ namespace BlueStar
             double nearest=Math.Pow(Math.Max(12,ActualWidth*0.065)+(holding?ActualWidth*0.022:0),2);
             for(int i=0;i<legs.Length;i++)
             {
+                if(legs[i].GripSlot>=0) continue;
                 var model=legs[i].ToeOnMesh(positions,i*LegRig.VertexCount);
                 var toe=new Point((0.5+model.X)*ActualWidth,(0.5-model.Y)*ActualHeight);
                 double x=Math.Max(frame.Left,Math.Min(frame.Right,toe.X)), y=Math.Max(frame.Top,Math.Min(frame.Bottom,toe.Y));
@@ -866,9 +919,9 @@ namespace BlueStar
                         }
                     }
                     double waveAge=pet.AmbientAge-AmbientWindup;
-                    if(waveAge>=0 && waveAge<1.45)
+                    if(pet.AmbientRange>0 && pet.AmbientRange<=1 && waveAge>=0 && waveAge<ResonanceWave.AmbientDuration)
                     {
-                        double u=waveAge/1.45,r=31+94*(1-Math.Pow(1-u,1.6));
+                        double u=waveAge/ResonanceWave.AmbientDuration,r=(31+94*(1-Math.Pow(1-u,1.6)))*pet.AmbientRange;
                         dc.PushOpacity(0.88*(1-Ease((u-0.32)/0.68)));
                         dc.DrawEllipse(null,SmallWaveGlow,c,r,r);
                         dc.DrawEllipse(null,Ring,c,r,r);dc.Pop();
