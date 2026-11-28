@@ -208,8 +208,10 @@ namespace BlueStar
             double breath=1+0.009*drift*Math.Sin(Time*2.1);
             double tilt=drift*0.034*Math.Sin(Time*0.94)+AimX*0.14+DragLean;
             Vector glide=Idle.GlideAt(Idle.Age);
-            double cx=drift*2.4*Math.Sin(Time*0.83)+AimX*11+glide.X;
-            double cy=-12+drift*(5.7*Math.Sin(Time*1.34)+1.2*Math.Sin(Time*2.27))+AimY*8+Idle.DepthAt(Idle.Age)+glide.Y;
+            var gesture=Idle.SampleGesture();
+            tilt+=gesture.Roll;
+            double cx=drift*2.4*Math.Sin(Time*0.83)+AimX*11+glide.X+gesture.Body.X;
+            double cy=-12+drift*(5.7*Math.Sin(Time*1.34)+1.2*Math.Sin(Time*2.27))+AimY*8+Idle.DepthAt(Idle.Age)+glide.Y+gesture.Body.Y;
             Vector lead=Swim.Heading*(Swim.Strength*IdleMotion.Beat(Swim.Phase,0.19,0.58,0.97));
             tilt+=lead.X*0.105;
             double brace=0,impact=0;
@@ -226,6 +228,7 @@ namespace BlueStar
             Vector distantGaze=Idle.Direction*10,mouseGaze=new Vector(AimX,AimY)*6.2;
             starOffset=(distantGaze+(mouseGaze-distantGaze)*Ease(Idle.Turn))*Idle.Look+lead*5.6+blinkLean*7;
             starOffset+=Idle.Direction*(8*Idle.FanGaze);
+            starOffset.Y+=7*gesture.Pitch;
             grip.Step(new Vector(cx,cy),Math.Max(0,Math.Min(0.13,Time-lastGripFrame)));
             lastGripFrame=Time;
             Vector braceShift=grip.Recoil*(7.6+1.6*Math.Sin(Time*5.2));
@@ -246,6 +249,8 @@ namespace BlueStar
             CoreSize*=1-0.042*grip.Effort;
             CoreSize*=1+0.18*draw-0.57*pinch+0.23*strike;
             coreAspect*=1+0.08*draw-0.19*pinch+0.10*strike;
+            CoreSize*=1-0.16*gesture.Pitch;
+            coreAspect*=1+0.30*gesture.Pitch;
             if(Idle.Act==IdleAct.CoreSag)
             {
                 double compression=Idle.Weight*(0.08*IdleMotion.Beat(Idle.Age-0.69,0.12,0.17,0.49)
@@ -282,6 +287,8 @@ namespace BlueStar
             if(grand && GrandAge>GrandWave.CallTime && GrandAge<GrandWave.Release)
                 BendGrandLens(cx/300,-cy/300,GrandAge-GrandWave.CallTime);
             if(legLayout==2) legs[0].SettleKneeCrease(positions,0);
+            Vector renderedHeart=new Vector(cx,cy)+heartOffset;
+            if(gesture.Weight>0 && Idle.Age>0) renderedHeart=FrameIdleGesture(renderedHeart);
             // Keep the frozen submission while the layered window is moving.
             // Otherwise update the detached buffer and swap it in once for both layers.
             var points=sparePositions;
@@ -296,11 +303,33 @@ namespace BlueStar
                 sparePositions=previous.IsFrozen?null:previous;
             }
             mesh.Positions=points;
-            UpdateGuardDepth(new Vector(cx,cy)+heartOffset,points);
+            UpdateGuardDepth(renderedHeart,points);
             DrawOverflow();
             behind.InvalidateVisual();front.InvalidateVisual();
         }
 
+        Vector FrameIdleGesture(Vector heart)
+        {
+            // Keep the silhouette inside the pet window during whole-body gestures.
+            const double edge=149.5;
+            double extent=0;
+            foreach(var p in positions)
+                extent=Math.Max(extent,300*Math.Max(Math.Abs(p.X),Math.Abs(p.Y)));
+            if(extent<=edge) return heart;
+            double fit=edge/extent;
+            for(int i=0;i<positions.Length;i++)
+            {
+                var p=positions[i];
+                p.X*=fit;
+                p.Y*=fit;
+                positions[i]=p;
+            }
+            foreach(var leg in legs) leg.FrameGesture(fit);
+            CoreSize*=fit;
+            heart*=fit;
+            Heart=new Point((.5+heart.X/300)*ActualWidth,(.5+heart.Y/300)*ActualHeight);
+            return heart;
+        }
         void DrawOverflow()
         {
             // The original viewport remains the interaction surface. Only protruding skin

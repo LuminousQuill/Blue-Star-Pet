@@ -193,20 +193,27 @@ namespace BlueStar
 
             static readonly Pen DustRayEdge=Stroke(90,29,111,158,0.65);
             static readonly Brush DustRayBlue=Frozen(Color.FromRgb(103,212,241));
+            static double DustFlareFlash(double time,bool opposite)
+            {
+                double light=IdleMotion.Beat((time+(opposite?5.5:0))%11,0.17,0.17,0.50);
+                return light*light;
+            }
+
             static void DrawDustFlare(DrawingContext dc,double time,bool opposite)
             {
-                double angle=0.26*time+0.9+(opposite?Math.PI:0),z=Math.Sin(angle);
+                double flash=DustFlareFlash(time,opposite);
+                double angle=0.19*time+0.9+(opposite?Math.PI:0),z=Math.Sin(angle);
                 Point p=OrbitPoint(angle,122,70);
-                double phase=(time/1.12+(opposite?0.48:0))%1;
-                double light=phase<0.15?Ease(phase/0.15):1-Ease((phase-0.15)/0.85);
-                light*=light;
-                double size=0.66+0.04*z+0.50*light;
-                dc.PushOpacity(0.75+0.04*z+0.20*light);
+                double size=0.66+0.04*z+0.50*flash;
+                dc.PushOpacity(0.75+0.04*z+0.20*flash);
                 dc.PushTransform(new MatrixTransform(size,0,0,size,p.X,p.Y));
-                dc.DrawEllipse(Glow,null,new Point(),8+4*light,8+4*light);
+                dc.DrawEllipse(Glow,null,new Point(),8+4*flash,8+4*flash);
                 dc.DrawGeometry(DustRayBlue,DustRayEdge,DustRays);
-                dc.PushOpacity(light); dc.DrawGeometry(Brushes.White,null,DustRays); dc.Pop();
-                dc.DrawEllipse(Brushes.White,null,new Point(),1.4+0.8*light,1.4+0.8*light);
+                if(flash>0)
+                {
+                    dc.PushOpacity(flash); dc.DrawGeometry(Brushes.White,null,DustRays); dc.Pop();
+                }
+                dc.DrawEllipse(Brushes.White,null,new Point(),1.4+0.8*flash,1.4+0.8*flash);
                 dc.Pop(); dc.Pop();
             }
 
@@ -294,7 +301,6 @@ namespace BlueStar
                             if(lane==0 && (i==3 || i==5) || lane==1 && (i==0 || i==2)) continue;
                             if(pet.ChargeLevel==3 && lane==0 && (i==1 || i==4))
                             {
-                                // Keep both stars legible over the limbs; their size and light carry the depth.
                                 if(front) DrawDustFlare(dc,time,i==4);
                                 continue;
                             }

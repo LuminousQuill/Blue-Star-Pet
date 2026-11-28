@@ -5,7 +5,14 @@ using System.Windows;
 namespace BlueStar
 {
     enum IdleAct { None, Wind, Meteor, Listen, Probe, Dip, Stardust, Curl, Bank, Glide, Constellation,
-                   PointFoot, PointFan, CoreSag, RimCrossing, StarSlip }
+                   PointFoot, PointFan, CoreSag, RimCrossing, StarSlip,
+                   FigureEight, FanOpen, BowRise, LimbUnfurl }
+
+    struct IdleGesture
+    {
+        public Vector Body,ShortTrail,LongTrail;
+        public double Weight,Roll,Pitch;
+    }
 
     sealed class IdleMotion
     {
@@ -24,6 +31,9 @@ namespace BlueStar
         LegRig[] pointingLegs;
         Vector lastPointer;
         public bool Pointing {get {return Act==IdleAct.PointFoot || Act==IdleAct.PointFan;}}
+        public bool Gesturing {get {return Act>=IdleAct.FigureEight && Act<=IdleAct.LimbUnfurl;}}
+        public IdleGesture Gesture {get; private set;}
+        public int Hand {get {return Direction.X<0?-1:1;}}
 
         public static double Ease(double u)
         {
@@ -53,6 +63,10 @@ namespace BlueStar
                 case IdleAct.CoreSag: duration=3.18; break;
                 case IdleAct.RimCrossing: duration=2.62; break;
                 case IdleAct.StarSlip: duration=2.78; break;
+                case IdleAct.FigureEight: duration=5.20; break;
+                case IdleAct.FanOpen: duration=3.40; break;
+                case IdleAct.BowRise: duration=4.00; break;
+                case IdleAct.LimbUnfurl: duration=3.60; break;
                 default: duration=0; break;
             }
             if(act==IdleAct.Constellation)
@@ -72,6 +86,7 @@ namespace BlueStar
         public void RebindLegs(LegRig[] legs,bool switching=false)
         {
             if(Act==IdleAct.None || Act==IdleAct.Constellation) return;
+            if(Gesturing) { BindGesture(legs); return; }
             if(Pointing)
             {
                 pointingLegs=(LegRig[])legs.Clone();
@@ -106,9 +121,116 @@ namespace BlueStar
         }
         public void Stop()
         {
+            if(Gesturing && Age<duration && Weight>0) { yielding=true; return; }
             bool meteor=Act==IdleAct.Meteor;
             Act=IdleAct.None; Weight=0; Flight=null;
             if(meteor && MeteorStopped!=null) MeteorStopped();
+        }
+
+        static LegRig Pick(LegRig[] legs,int lane,Func<LegRig,double> score)
+        {
+            LegRig best=null;
+            double highest=double.NegativeInfinity;
+            foreach(var leg in legs)
+            {
+                if(leg.GestureLane>=0 || leg.CrownGuard || leg.SupportsHeartTip) continue;
+                double value=score(leg);
+                if(value<=highest) continue;
+                highest=value;best=leg;
+            }
+            best.GestureLane=lane;return best;
+        }
+        void BindGesture(LegRig[] legs)
+        {
+            foreach(var leg in legs) leg.GestureLane=-1;
+            bool crown=legs[0].CrownGuard;
+            int hand=Hand;
+            switch(Act)
+            {
+                case IdleAct.FigureEight:
+                    if(crown)
+                    {
+                        legs[15].GestureLane=0; legs[16].GestureLane=1;
+                        legs[24].GestureLane=1; legs[25].GestureLane=0;
+                    }
+                    else
+                        for(int i=0;i<4;i++)
+                        {
+                            int side=i%2==0?hand:-hand;
+                            Pick(legs,i/2,l=>side*l.RestToe.X-0.18*Math.Abs(l.RestToe.Y));
+                        }
+                    break;
+                case IdleAct.FanOpen:
+                    var fan=new LegRig[crown?3:4];
+                    if(crown)
+                    {
+                        fan[0]=legs[hand<0?12:21]; fan[1]=legs[hand<0?20:13]; fan[2]=legs[hand<0?24:16];
+                        Array.Sort(fan,(a,b)=>(hand*b.RestToe.X).CompareTo(hand*a.RestToe.X));
+                        for(int i=0;i<fan.Length;i++) fan[i].GestureLane=i;
+                    }
+                    else
+                        for(int i=0;i<fan.Length;i++)
+                            fan[i]=Pick(legs,i,l=>hand*l.RestToe.X-0.14*Math.Abs(l.RestToe.Y));
+                    Array.Sort(fan,(a,b)=>a.SelectionToe.Y.CompareTo(b.SelectionToe.Y));
+                    for(int i=0;i<fan.Length;i++) fan[i].GestureSpread=(2.0*i/(fan.Length-1)-1);
+                    break;
+                case IdleAct.BowRise:
+                    if(crown)
+                    {
+                        legs[0].GestureLane=0; legs[1].GestureLane=0;
+                        legs[20].GestureLane=1; legs[23].GestureLane=1;
+                        legs[15].GestureLane=2; legs[16].GestureLane=2;
+                    }
+                    else
+                    {
+                        Pick(legs,1,l=>l.RestToe.Y+hand*l.RestToe.X*.60+l.PaintDepth*25000);
+                        Pick(legs,1,l=>l.RestToe.Y-hand*l.RestToe.X*.60+l.PaintDepth*25000);
+                        Pick(legs,2,l=>l.RestToe.Y+hand*l.RestToe.X*.45-l.PaintDepth*24000);
+                        Pick(legs,2,l=>l.RestToe.Y-hand*l.RestToe.X*.45-l.PaintDepth*24000);
+                    }
+                    break;
+                case IdleAct.LimbUnfurl:
+                    if(crown)
+                    {
+                        legs[hand<0?4:5].GestureLane=0;legs[hand<0?15:7].GestureLane=1;legs[hand<0?24:16].GestureLane=2;
+                    }
+                    else
+                        for(int i=0;i<3;i++)
+                        {
+                            double target=64+27*i;
+                            Pick(legs,i,l=>0.48*hand*l.RestToe.X+0.23*l.RestToe.Y-1.4*Math.Abs(l.RestToe.Length-target));
+                        }
+                    break;
+            }
+        }
+        Vector EightAt(double t)
+        {
+            if(t<=0 || t>=4.71) return new Vector();
+            double angle=2*Math.PI*Ease(t/4.71),s=Math.Sin(angle);
+            return new Vector(-Hand*(22*s+7*s*s),-13*s+7*Math.Sin(2*angle));
+        }
+        public IdleGesture SampleGesture()
+        {
+            if(!Gesturing) return default(IdleGesture);
+            double t=Age,w=Ease(Weight);
+            var g=new IdleGesture {Weight=w};
+            switch(Act)
+            {
+                case IdleAct.FigureEight:
+                    Vector body=EightAt(t);
+                    g.Body=body*w;
+                    g.ShortTrail=(EightAt(t-.22)-body)*w;
+                    g.LongTrail=(EightAt(t-.47)-body)*w;
+                    g.Roll=-g.ShortTrail.Y*.014;
+                    break;
+                case IdleAct.BowRise:
+                    double bow=Beat(t-.32,.85,1.23,2.13),rise=Beat(t-1.90,.65,.83,2.09);
+                    g.Body=new Vector(Hand*(3*bow-2*rise),20*bow-13*rise)*w;
+                    g.Pitch=(bow-.34*rise)*w;
+                    g.Roll=Hand*(.038*bow-.021*rise)*w;
+                    break;
+            }
+            Gesture=g;return g;
         }
         public void TrackPointer(Vector target,double dt)
         {

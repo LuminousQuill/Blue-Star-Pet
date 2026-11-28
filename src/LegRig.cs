@@ -33,6 +33,9 @@ namespace BlueStar
         public double PaintDepth;
         public Vector? TuckedToe;
         public bool SupportsHeartTip;
+        public bool CrownGuard;
+        public int GestureLane=-1;
+        public double GestureSpread;
         readonly bool heartThigh;
         readonly int template;
         readonly bool centerRoot,folded;
@@ -42,6 +45,11 @@ namespace BlueStar
         readonly double naturalBend,gripReach;
         Vector posedToe,posedBody;
         public Vector SelectionToe {get {return folded?posedToe-posedBody:RestToe;}}
+        public void FrameGesture(double scale)
+        {
+            posedToe*=scale;
+            posedBody*=scale;
+        }
         Vector Heading
         {
             get
@@ -433,6 +441,88 @@ namespace BlueStar
             ankle-=0.86*(swing+nextKnee-knee);
             knee=nextKnee;
         }
+        void GestureReach(Vector goal,double scale,double amount,double foot,
+                          ref double hip,ref double knee,ref double ankle)
+        {
+            if(amount<=0) return;
+            Vector distal=gripShin+Rotate(gripSole,foot*side);
+            double reachHip,reachKnee,painted=Math.Abs(naturalBend);
+            double upper=folded?2.58-painted:0.92;
+            double lower=folded?0.09-painted:(template==2?-0.20:-0.42);
+            SolveReach(goal,distal,scale,out reachHip,out reachKnee,upper,lower);
+            hip+=Limit(Math.IEEERemainder(reachHip-hip,2*Math.PI),1.28)*amount;
+            knee+=(reachKnee-knee)*amount;
+            ankle+=(foot-ankle)*amount;
+        }
+
+        void PoseGesture(IdleMotion idle,Vector root,Vector heart,double scale,
+                         ref double hip,ref double knee,ref double ankle)
+        {
+            var gesture=idle.Gesture;
+            double t=idle.Age,w=gesture.Weight*(1-Smooth(GripBlend));
+            if(w<=0) return;
+            int lane=GestureLane,hand=idle.Hand;
+            if(idle.Act==IdleAct.LimbUnfurl)
+            {
+                double q=t-.15*lane,gain=(.71+.13*lane)*w;
+                double rootBeat=IdleMotion.Beat(q,.51,.86,2.25+.17*lane)*gain;
+                double kneeBeat=IdleMotion.Beat(q-.26,.48,.91,2.08+.15*lane)*gain;
+                double footBeat=IdleMotion.Beat(q-.58,.50,1.04,1.96+.16*lane)*gain;
+                hip+=side*(.24*rootBeat-.12*kneeBeat);
+                knee+=Math.Max(0.09-Math.Abs(naturalBend)-knee,-.63)*kneeBeat;
+                ankle+=Limit(restAnkle+.78-ankle,1.15)*footBeat-.20*rootBeat;
+                return;
+            }
+            var current=Rotate(gripThigh+Rotate(gripShin+Rotate(gripSole,ankle*side),knee*side),hip)*scale;
+            Vector offset;
+            double ankleChange;
+            switch(idle.Act)
+            {
+                case IdleAct.FigureEight:
+                    offset=(lane==0?gesture.ShortTrail:gesture.LongTrail)*(folded?1.21:.91);
+                    ankleChange=.019*offset.X*side;
+                    break;
+                case IdleAct.FanOpen:
+                    double fan=IdleMotion.Beat(t-.11-.16*lane,.64,1.75-.20*lane,3.06-.31*lane)*w;
+                    double spread=hand*.32*GestureSpread*fan;
+                    offset=Rotate(current,spread)-current
+                        +new Vector(hand*(8-8*GestureSpread*GestureSpread)*fan,0);
+                    ankleChange=-.11*GestureSpread*side*fan;
+                    break;
+                case IdleAct.BowRise:
+                    if(lane==0)
+                    {
+                        Vector around=root+current-heart;
+                        offset=new Vector(around.X*.092,-around.Y*.16)*gesture.Pitch;
+                        ankleChange=-.12*side*gesture.Pitch;
+                    }
+                    else if(lane==1)
+                    {
+                        double offer=IdleMotion.Beat(t-.04,.73,1.45,3.77)*w;
+                        double bow=IdleMotion.Beat(t-.35,.76,1.31,2.43)*w;
+                        hip+=side*.22*offer;
+                        knee+=.18*offer;
+                        offset=new Vector(hand*5*offer,7*offer-13*bow);
+                        ankleChange=-.35*offer;
+                    }
+                    else
+                    {
+                        double delay=IdleMotion.Beat(t-.78,.86,1.36,2.91)*w;
+                        offset=new Vector(-hand*3,13)*delay;
+                        ankleChange=.31*delay;
+                    }
+                    break;
+                default: return;
+            }
+            if(offset.LengthSquared<1e-10 && Math.Abs(ankleChange)<1e-6) return;
+            Vector toe=root+current,destination=toe+offset;
+            destination.X=Math.Max(Math.Min(-138,toe.X),Math.Min(Math.Max(138,toe.X),destination.X));
+            destination.Y=Math.Max(Math.Min(-135,toe.Y),Math.Min(Math.Max(135,toe.Y),destination.Y));
+            // Ease away from the authored pose with the displacement, including during a yield.
+            double blend=Smooth((offset.Length+12*Math.Abs(ankleChange))/8);
+            GestureReach(destination-root,scale,blend,ankle+ankleChange,ref hip,ref knee,ref ankle);
+        }
+
         public void Pose(Point3D[] output,int start,double time,double poseTime,double fold,double tilt,
                          double lift,double breath,double cx,double cy,double aim,IdleMotion idle,DragWake wake,Vector glide,double presence,bool departing,RoamStroke swim,Vector sagRoot,double burstAge=double.PositiveInfinity,Vector heartOffset=default(Vector),double footTuck=0,double dragLean=0,Vector rightLobe=default(Vector))
         {
@@ -623,6 +713,8 @@ namespace BlueStar
                 cx+=sagRoot.X; cy+=sagRoot.Y;
             }
             if(idle.Act==IdleAct.PointFan) { dx+=pointRoot.X*pointWeight*idle.Weight; dy+=pointRoot.Y*pointWeight*idle.Weight; }
+            if(GestureLane>=0 && idle.Gesturing)
+                PoseGesture(idle,new Vector(cx+dx,cy+dy),heart,scale,ref hip,ref knee,ref ankle);
             if(GripBlend>0)
             {
                 Vector slide=GripJoints(new Vector(cx+dx,cy+dy),ref scale,ref hip,ref knee,ref ankle);

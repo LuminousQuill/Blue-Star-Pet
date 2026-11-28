@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Media;
-using System.Windows.Threading;
 
 namespace BlueStar
 {
@@ -17,12 +15,9 @@ namespace BlueStar
         int roamCuesLeft;
         readonly string directory=Path.Combine(Path.GetTempPath(),"BlueStar-"+Guid.NewGuid().ToString("N"));
         MediaPlayer foreground, motion;
-        readonly PrerolledPlayback hover, chargeRise, meteorFlash;
-        readonly Stopwatch meteorFade=new Stopwatch();
-        readonly DispatcherTimer meteorFadeTimer=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(12) };
-        bool enabled, hovering, hoverPlaying, fadingMotion, chargeRisePlayed, meteorFlashPlayed;
-        double gain, hoverEnvelope, motionEnvelope=1, motionFadeSeconds, meteorEnvelope;
-        const double MeteorFadeSeconds=0.064;
+        readonly PrerolledPlayback hover, chargeRise;
+        bool enabled, hovering, hoverPlaying, fadingMotion, chargeRisePlayed;
+        double gain, hoverEnvelope, motionEnvelope=1, motionFadeSeconds;
 
         public PetAudio(bool sound,int percent)
         {
@@ -37,10 +32,8 @@ namespace BlueStar
                     var player=new MediaPlayer();
                     players.Add(cue,player);
                     player.Open(new Uri(path));
+                    if(cue==PetCue.Constellation) chargeRise=new PrerolledPlayback(path);
                 }
-                chargeRise=new PrerolledPlayback(Extract("chargerise"));
-                meteorFlash=new PrerolledPlayback(Extract("meteorflash"));
-                meteorFadeTimer.Tick+=AdvanceMeteorFade;
                 SetVolume(percent);
                 SetEnabled(sound);
             }
@@ -62,7 +55,6 @@ namespace BlueStar
                 pair.Value.Volume=gain*(pair.Value==motion?motionEnvelope:1);
             hover.SetGain(gain*hoverEnvelope);
             chargeRise.SetGain(gain);
-            if(meteorFlashPlayed) meteorFlash.SetGain(gain*meteorEnvelope);
         }
         public void SetEnabled(bool sound)
         {
@@ -71,7 +63,6 @@ namespace BlueStar
             foreach(var player in players.Values) player.Stop();
             if(hoverPlaying) { hover.SetGain(0); hover.Rewind(); }
             if(chargeRisePlayed) { chargeRise.Rewind(); chargeRisePlayed=false; }
-            RewindMeteor();
             motion=null; fadingMotion=false;
             hovering=hoverPlaying=false;
             hoverEnvelope=0;
@@ -94,34 +85,6 @@ namespace BlueStar
             if(chargeRisePlayed) chargeRise.Rewind();
             chargeRisePlayed=true;
             chargeRise.Play();
-        }
-        public void PlayMeteorFlash()
-        {
-            if(!enabled) return;
-            RewindMeteor();
-            meteorFlashPlayed=true;
-            meteorEnvelope=1;
-            meteorFlash.SetGain(gain);
-            meteorFlash.Play();
-        }
-        public void StopMeteor()
-        {
-            if(!meteorFlashPlayed || meteorFadeTimer.IsEnabled) return;
-            meteorFade.Restart();
-            meteorFadeTimer.Start();
-        }
-        void AdvanceMeteorFade(object sender,EventArgs args)
-        {
-            meteorEnvelope=Math.Max(0,1-meteorFade.Elapsed.TotalSeconds/MeteorFadeSeconds);
-            meteorFlash.SetGain(gain*meteorEnvelope);
-            if(meteorEnvelope==0) RewindMeteor();
-        }
-        void RewindMeteor()
-        {
-            if(!meteorFlashPlayed) return;
-            meteorFadeTimer.Stop();
-            meteorFlash.Rewind();
-            meteorFlashPlayed=false;
         }
         public void PlayRoam(Random random)
         {
@@ -175,11 +138,9 @@ namespace BlueStar
         public void Dispose()
         {
             enabled=false;
-            meteorFadeTimer.Stop();
             foreach(var player in players.Values) player.Close();
             if(hover!=null) hover.Dispose();
             if(chargeRise!=null) chargeRise.Dispose();
-            if(meteorFlash!=null) meteorFlash.Dispose();
             try
             {
                 foreach(string file in Directory.GetFiles(directory)) File.Delete(file);

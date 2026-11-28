@@ -72,11 +72,11 @@ namespace BlueStar
         bool grandPulse,grandQueued,callPending;
         MeteorWindow meteor;
         MeteorPattern? previousMeteor;
-        bool meteorSoundStarted;
         readonly Random idleRandom=new Random();
         readonly IdleAct[] idleActs={IdleAct.Wind,IdleAct.Meteor,IdleAct.Wind,IdleAct.Listen,IdleAct.Meteor,IdleAct.Wind,
             IdleAct.Probe,IdleAct.Dip,IdleAct.Stardust,IdleAct.Curl,IdleAct.Bank,IdleAct.Glide,IdleAct.Constellation,
-            IdleAct.PointFoot,IdleAct.PointFoot,IdleAct.PointFan,IdleAct.CoreSag,IdleAct.RimCrossing,IdleAct.StarSlip};
+            IdleAct.PointFoot,IdleAct.PointFoot,IdleAct.PointFan,IdleAct.CoreSag,IdleAct.RimCrossing,IdleAct.StarSlip,
+            IdleAct.FigureEight,IdleAct.FanOpen,IdleAct.BowRise,IdleAct.LimbUnfurl};
         int idleIndex;
         double idleWait,lastLegTap=-10;
         double waveBorn;
@@ -418,7 +418,7 @@ namespace BlueStar
         }
         void AdvanceIdle(double now,double dt,bool mouseNear)
         {
-            bool busy=InteractionBusy(now) || roamStep!=RoamStep.Rest || Art.Presence<1;
+            bool busy=InteractionBusy(now) || roamStep!=RoamStep.Rest || Art.Presence<1 || Art.Seal>0;
             if(Art.Idle.Act!=IdleAct.None)
             {
                 if(busy && Art.Idle.Act==IdleAct.Meteor) { CancelMeteor(); return; }
@@ -444,7 +444,7 @@ namespace BlueStar
                 var center=new Point(Left+Art.Heart.X,Top+Art.Heart.Y);
                 if(!screen.Contains(center)) return;
                 flight=MeteorFlight.Choose(idleRandom,center,Width/300*Art.CoreSize,Art.CoreTilt,screen,previousMeteor);
-                previousMeteor=flight.Pattern; meteorSoundStarted=false;
+                previousMeteor=flight.Pattern;
                 dir=flight.CatchSide;
                 meteor=new MeteorWindow(this,flight,screen);
                 meteor.Closed+=delegate { meteor=null; };
@@ -460,8 +460,6 @@ namespace BlueStar
         }
         void CloseMeteor()
         {
-            if(meteorSoundStarted) audio.StopMeteor();
-            meteorSoundStarted=false;
             if(meteor!=null) meteor.Close();
         }
         void AdvanceMeteor()
@@ -469,11 +467,6 @@ namespace BlueStar
             if(Art.Idle.Act!=IdleAct.Meteor) return;
             var flight=Art.Idle.Flight;
             double age=Art.Idle.Age;
-            if(!meteorSoundStarted && Art.Idle.Flash>=0.5)
-            {
-                meteorSoundStarted=true;
-                audio.PlayMeteorFlash();
-            }
             if(meteor==null) return;
             if(age>=flight.TailEnd) meteor.Close();
             else meteor.Advance(age,new Point(Left+Art.Heart.X,Top+Art.Heart.Y),

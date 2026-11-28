@@ -93,6 +93,7 @@ namespace BlueStar
                 // Each shin crosses to the opposite lobe. The left knee passes in front.
                 leg(1,2, 49,-45, 19,-73,-12,-32, 66, 9,true);
                 leg(1,3,-41,-38,-18,-71, 13,-31, 63, 6);
+                limbs[0].CrownGuard=limbs[1].CrownGuard=true;
                 var upperThighs=new Int32Collection(indices);
                 var upperLegs=new Int32Collection(whole);
                 indices.Clear(); whole.Clear();

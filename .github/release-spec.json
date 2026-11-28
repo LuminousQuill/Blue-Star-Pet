@@ -46,8 +46,8 @@
     "catalog_end": "<!-- release-catalog:end -->"
   },
   "screenshots": [{
-    "path": "docs/assets/starry-core-stages.png",
-    "description": "程序渲染的星空心核四档充能预览，非整屏截图。"
+    "path": "assets/preview.gif",
+    "description": "碧蓝新星桌宠运行演示。"
   }],
   "artifacts": [{
     "path": "release-build/Blue-Star-Pet-Windows.zip",
