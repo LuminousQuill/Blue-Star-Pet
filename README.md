@@ -4,15 +4,16 @@
 
 **本项目完全由 Codex 制作。**
 
-以 Project Moon《脑叶公司》中的异想体「碧蓝新星」为原型，用 WPF 制作的 Windows 同人桌宠。点一下心核，它会发出「新星之声」。环绕心核的小星星也可以用来暂存文件，方便稍后拖到目标文件夹。
+以 Project Moon《脑叶公司》中的异想体「碧蓝新星」为原型，支持 Windows 和 Intel Mac 的同人桌宠。点一下心核，它会发出「新星之声」。环绕心核的小星星也可以用来暂存文件，方便稍后拖到目标文件夹。
 
 > 本桌宠为非官方同人项目，与游戏开发商 Project Moon 无隶属或合作关系。「碧蓝新星」的原作设定，以及本项目引用的《脑叶公司》《废墟图书馆》游戏音频等原作素材，其相关权利归 Project Moon 及相应权利人所有。
 
+**Intel Mac** 可直接[下载 v1.3.0 安装包](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-macOS-Catalina-Intel.zip)。支持 macOS Catalina 10.15.7，解压后将 `Blue Star Pet.app` 放入「应用程序」。首次打开时，系统可能提示无法验证开发者。详见 [Mac 版使用手册](macos/README.md)。
+
 ![碧蓝新星桌宠演示](assets/preview.gif)
 
-桌宠待机时会表演「八字缓游」「扇面舒展」「低头浮起」和「逐节舒卷」。三格充满后，两颗八角星会间歇错开短闪。彗星捕获全程无声，充能升格时会播放星图音效。
 
-## 下载与运行
+## Windows 下载与运行
 
 1. 打开 [最新版本](https://github.com/LuminousQuill/Blue-Star-Pet/releases/latest)，下载 `Blue-Star-Pet-Windows.zip`。
 2. 将 ZIP 解压到想要保留桌宠的文件夹，双击 `BlueStar.exe`。
@@ -89,8 +90,12 @@
 
 版本说明: [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.3.0)
 
+- [Blue-Star-Pet-macOS-Catalina-Intel.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-macOS-Catalina-Intel.zip) — 14.8 MB
 - [Blue-Star-Pet-Windows.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-Windows.zip) — 13.8 MB
 - [FILE_MANIFEST.md](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/FILE_MANIFEST.md) — 498 B
+- [macOS-FILE_MANIFEST.md](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-FILE_MANIFEST.md) — 588 B
+- [macOS-release-manifest.json](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-release-manifest.json) — 746 B
+- [macOS-SHA256SUMS.txt](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-SHA256SUMS.txt) — 105 B
 - [release-manifest.json](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/release-manifest.json) — 775 B
 - [SHA256SUMS.txt](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/SHA256SUMS.txt) — 92 B
 - [源码 ZIP](https://github.com/LuminousQuill/Blue-Star-Pet/archive/refs/tags/v1.3.0.zip)
