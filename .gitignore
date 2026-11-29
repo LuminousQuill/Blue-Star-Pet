@@ -6,6 +6,8 @@
 
 # Local reference audio and alternate preview
 /BlueStar_ogg/
+/assets/chargerise.wav
+/assets/meteorflash.wav
 /assets/meteor.wav
 /assets/preview.mp4
 /assets/meteorhook.wav
