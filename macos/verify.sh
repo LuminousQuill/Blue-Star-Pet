@@ -34,6 +34,10 @@ process=""
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
+for source in macos/tests/*.c; do
+    xcrun clang -arch x86_64 -mmacosx-version-min=10.15.7 -std=c11 "$source" -o "$scratch/native-check"
+    "$scratch/native-check"
+done
 checks="$scratch/DesktopChecks.app"
 ditto "$app" "$checks"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.luminousquill.bluestarpet.checks.$$" "$checks/Contents/Info.plist"
@@ -41,7 +45,7 @@ sources=()
 for file in macos/*.m; do
     if [[ "$file" != macos/main.m ]]; then sources+=("$file"); fi
 done
-xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Imacos \
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15.7 -fobjc-arc -Imacos \
     -framework AppKit -framework Foundation -framework ApplicationServices -framework CoreGraphics \
     -framework QuartzCore -framework ImageIO -framework AVKit -framework AVFoundation \
     "${sources[@]}" macos/tests/*.m -o "$checks/Contents/MacOS/BlueStar"

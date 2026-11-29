@@ -140,10 +140,10 @@
     NSInteger remaining = [state[@"insightRemaining"] integerValue];
     self.displayingFocus = remaining > 0;
     if (self.displayingFocus) {
-        self.status = [self label:[self clock:remaining] at:NSMakeRect(13, 257, 350, 80) in:self.body];
+        self.status = [self label:[self clock:remaining] at:NSMakeRect(13, 245, 350, 80) in:self.body];
         self.status.font = [NSFont monospacedDigitSystemFontOfSize:48 weight:NSFontWeightMedium];
         self.status.alignment = NSTextAlignmentCenter;
-        [self button:@"取消本次观测" key:@"insightCancel" at:NSMakeRect(93, 207, 190, 34) in:self.body];
+        [self button:@"取消本次观测" key:@"insightCancel" at:NSMakeRect(93, 196, 190, 34) in:self.body];
         return;
     }
     self.minutes = [self timeEntry:self.enteredMinutes title:@"分钟" key:@"focusMinutes" x:50];
@@ -196,6 +196,7 @@
     self.status = nil;
     self.body = nil;
     [self.sliderLabels removeAllObjects];
+    self.panel.titleVisibility = self.page < 0 ? NSWindowTitleHidden : NSWindowTitleVisible;
     NSSize size = self.page < 0 ? NSMakeSize(292, 190) : NSMakeSize(392, 432);
     if (!NSEqualSizes(size, container.bounds.size)) {
         [self.panel setContentSize:size];

@@ -37,6 +37,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
 @property(nonatomic, strong) BSRoaming *roam;
 @property(nonatomic) BOOL fileHover, fileDragTracking, exiting;
 @property(nonatomic) NSInteger dragPasteboardVersion;
+@property(nonatomic) BOOL dragButtonWasDown;
 @property(nonatomic, copy) NSString *loginError;
 @property(nonatomic, strong) NSPanel *caption;
 @property(nonatomic, strong) NSDictionary<NSString *, NSSound *> *sounds;
@@ -53,7 +54,9 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
 @property(nonatomic) NSPoint pressPoint;
 @property(nonatomic) NSPoint pressOrigin;
 @property(nonatomic) NSPoint target;
+@property(nonatomic) NSPoint sampledDragTarget;
 @property(nonatomic) NSPoint velocity;
+@property(nonatomic) NSTimeInterval motionStamp, heldTargetTime;
 @property(nonatomic) NSInteger pressedPart;
 @property(nonatomic) BOOL pressed;
 @property(nonatomic) BOOL dragging;
@@ -103,6 +106,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     [self.offering startObservingTrashWithHandler:^{ weak.trashWavePending = YES; }];
     self.panel.level = [defaults boolForKey:TopKey] ? NSFloatingWindowLevel : NSNormalWindowLevel;
     self.panel.ignoresMouseEvents = YES;
+    self.dragPasteboardVersion = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag].changeCount;
     [self recall:nil];
 
     NSMutableDictionary *sounds = NSMutableDictionary.dictionary;
@@ -176,7 +180,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     self.pet.orbitShelf = shelf;
     shelf.absorb = ^BOOL(NSArray<NSURL *> *urls, NSSet<NSURL *> **successful) {
         BOOL taken = [weak petOfferFiles:urls];
-        if (successful) *successful = weak.offering.lastTrashedURLs;
+        if (successful) *successful = taken ? weak.offering.lastTrashedURLs : NSSet.set;
         return taken;
     };
     shelf.openAndPin = ^BOOL(NSURL *url) { return [weak.references openAndPinURL:url nearFoot:-1]; };
@@ -273,6 +277,72 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     [self.effects close];
 }
 
+- (void)sampleDragAt:(NSPoint)cursor
+{
+    if (!self.pressed) return;
+    CGFloat dx = cursor.x - self.pressPoint.x, dy = cursor.y - self.pressPoint.y;
+    if (!self.dragging) {
+        if (dx * dx + dy * dy < 25) return;
+        [self.roam reset];
+        self.dragging = YES;
+    }
+    self.target = NSMakePoint(self.pressOrigin.x + dx, self.pressOrigin.y + dy);
+}
+
+- (void)advanceMotionAt:(NSTimeInterval)now
+{
+    NSTimeInterval dt = self.motionStamp > 0 ? fmin(.13, now - self.motionStamp) : 0;
+    self.motionStamp = now;
+    if (dt <= 0 || (!self.dragging && !self.coasting)) return;
+    NSRect frame = self.panel.frame;
+    NSPoint position = frame.origin, velocity = self.velocity;
+    NSPoint target = self.target;
+    BOOL still = NSEqualPoints(target, self.sampledDragTarget);
+    self.sampledDragTarget = target;
+    NSTimeInterval held = self.heldTargetTime;
+    for (NSTimeInterval left = dt; left > .00001;) {
+        NSTimeInterval h = fmin(left, 1.0 / 120.0);
+        left -= h;
+        if (self.dragging) {
+            held = still ? held + h : 0;
+            CGFloat settle = fmax(0, fmin(1, (held - .06) / .12));
+            CGFloat spring = 36 + 28 * settle, damping = 7 * settle;
+            CGFloat ax = (target.x - position.x) * spring - velocity.x * (5 + damping);
+            CGFloat ay = (target.y - position.y) * spring - velocity.y * (5 + damping);
+            CGFloat force = hypot(ax, ay);
+            CGFloat limit = 2800;
+            if (settle > 0 && ax * velocity.x + ay * velocity.y < 0) limit += hypot(velocity.x, velocity.y) * damping;
+            if (force > limit) { ax *= limit / force; ay *= limit / force; }
+            velocity.x += ax * h;
+            velocity.y += ay * h;
+        } else {
+            CGFloat decay = exp(-2.75 * h);
+            velocity.x *= decay;
+            velocity.y *= decay;
+        }
+        position.x += velocity.x * h;
+        position.y += velocity.y * h;
+    }
+    self.heldTargetTime = held;
+    if (self.coasting) {
+        NSScreen *screen = self.panel.screen ?: NSScreen.mainScreen;
+        if (screen) {
+            NSRect area = screen.visibleFrame;
+            CGFloat x = fmax(NSMinX(area), fmin(NSMaxX(area) - NSWidth(frame), position.x));
+            CGFloat y = fmax(NSMinY(area), fmin(NSMaxY(area) - NSHeight(frame), position.y));
+            if (position.x != x) velocity.x = 0;
+            if (position.y != y) velocity.y = 0;
+            position = NSMakePoint(x, y);
+        }
+        if (hypot(velocity.x, velocity.y) < 2) {
+            self.coasting = NO;
+            velocity = NSZeroPoint;
+        }
+    }
+    self.velocity = velocity;
+    [self.panel setFrameOrigin:position];
+}
+
 - (void)tick:(NSTimer *)timer
 {
     NSTimeInterval now = CACurrentMediaTime();
@@ -292,7 +362,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
         self.pet.insightActive = NO;
         self.insightWavePending = YES;
     }
-    if (self.insightWavePending && now >= self.grandUntil) {
+    if (self.insightWavePending && now >= fmax(self.grandUntil, self.insightRelease)) {
         self.insightWavePending = NO;
         [self resonate:0.3];
     }
@@ -309,28 +379,8 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     }
 
     NSPoint cursor = NSEvent.mouseLocation;
-    NSPoint origin = self.panel.frame.origin;
-    CGFloat dt = fmin(elapsed, 0.05);
-    if (self.dragging && self.pressed) {
-        self.target = NSMakePoint(self.pressOrigin.x + cursor.x - self.pressPoint.x,
-                                 self.pressOrigin.y + cursor.y - self.pressPoint.y);
-        CGFloat travel = 1 - exp(-19 * dt);
-        NSPoint next = NSMakePoint(origin.x + (self.target.x - origin.x) * travel,
-                                  origin.y + (self.target.y - origin.y) * travel);
-        if (dt > 0) {
-            self.velocity = NSMakePoint((next.x - origin.x) / dt, (next.y - origin.y) / dt);
-        }
-        [self.panel setFrameOrigin:next];
-    } else if (self.coasting) {
-        NSPoint next = NSMakePoint(origin.x + self.velocity.x * dt, origin.y + self.velocity.y * dt);
-        NSPoint bounded = [self accessibleOrigin:next];
-        CGFloat decay = exp(-5.5 * dt);
-        self.velocity = NSMakePoint(fabs(next.x - bounded.x) > 0.01 ? 0 : self.velocity.x * decay,
-                                    fabs(next.y - bounded.y) > 0.01 ? 0 : self.velocity.y * decay);
-        self.coasting = hypot(self.velocity.x, self.velocity.y) >= 9;
-        if (!self.coasting) self.velocity = NSZeroPoint;
-        [self.panel setFrameOrigin:bounded];
-    }
+    if (NSEvent.pressedMouseButtons & 1) [self sampleDragAt:cursor];
+    [self advanceMotionAt:now];
 
     self.pet.velocity = NSMakePoint(self.velocity.x, -self.velocity.y);
     self.pet.dragging = self.dragging || self.coasting;
@@ -347,25 +397,27 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     self.pet.attentionPoint = local;
     self.pet.needsDisplay = YES;
 
+    BOOL leftDown = (NSEvent.pressedMouseButtons & 1) != 0;
+    if (!leftDown && self.dragButtonWasDown) {
+        self.fileDragTracking = NO;
+        self.dragPasteboardVersion = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag].changeCount;
+    }
+    self.dragButtonWasDown = leftDown;
     if (!self.pressed) {
         BOOL fileDrag = NO;
-        if ((NSEvent.pressedMouseButtons & 1) && NSPointInRect(local, self.pet.bounds)) {
+        if (leftDown && NSPointInRect(local, self.pet.bounds)) {
             NSPasteboard *board = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag];
-            if (self.dragPasteboardVersion != board.changeCount) {
-                self.dragPasteboardVersion = board.changeCount;
+            NSInteger version = board.changeCount;
+            if (self.dragPasteboardVersion != version) {
+                self.dragPasteboardVersion = version;
                 self.fileDragTracking = [board.types containsObject:NSPasteboardTypeFileURL];
             }
             fileDrag = self.fileDragTracking;
-        } else if (!(NSEvent.pressedMouseButtons & 1)) {
-            self.fileDragTracking = NO;
-            self.dragPasteboardVersion = [NSPasteboard pasteboardWithName:NSPasteboardNameDrag].changeCount;
         }
         self.pet.fileDragTracking = fileDrag;
         BOOL ignore = !fileDrag && ![self.pet interactiveAtPoint:local];
         if (self.panel.ignoresMouseEvents != ignore) self.panel.ignoresMouseEvents = ignore;
     }
-
-
 }
 
 - (void)petMouseDown:(NSEvent *)event
@@ -377,26 +429,38 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     self.dragging = self.coasting = NO;
     self.pressPoint = [self.panel convertPointToScreen:event.locationInWindow];
     self.pressOrigin = self.panel.frame.origin;
+    self.target = self.sampledDragTarget = self.pressOrigin;
+    self.heldTargetTime = 0;
+    self.motionStamp = CACurrentMediaTime();
     self.velocity = NSZeroPoint;
 }
 
 - (void)petMouseDragged:(NSEvent *)event
 {
-    if (!self.pressed) return;
-    NSPoint cursor = NSEvent.mouseLocation;
-    self.dragging |= hypot(cursor.x - self.pressPoint.x, cursor.y - self.pressPoint.y) >= 5;
+    [self sampleDragAt:[self.panel convertPointToScreen:event.locationInWindow]];
 }
 
 - (void)petMouseUp:(NSEvent *)event
 {
     if (!self.pressed) return;
+    [self sampleDragAt:[self.panel convertPointToScreen:event.locationInWindow]];
     self.pressed = NO;
     if (self.dragging) {
         self.dragging = NO;
         self.coasting = YES;
+        NSRect frame = self.panel.frame;
+        NSPoint pull = NSMakePoint(self.target.x - NSMinX(frame), self.target.y - NSMinY(frame));
+        CGFloat carry = fmin(85, hypot(pull.x, pull.y) * 1.8);
         CGFloat speed = hypot(self.velocity.x, self.velocity.y);
-        if (speed > 2200) {
-            self.velocity = NSMakePoint(self.velocity.x * 2200 / speed, self.velocity.y * 2200 / speed);
+        if (speed < carry) {
+            NSPoint direction = speed > 8 ? self.velocity : pull;
+            CGFloat length = hypot(direction.x, direction.y);
+            self.velocity = NSMakePoint(direction.x * carry / length, direction.y * carry / length);
+            speed = carry;
+        }
+        CGFloat limit = NSWidth(frame) * 2.8;
+        if (speed > limit) {
+            self.velocity = NSMakePoint(self.velocity.x * limit / speed, self.velocity.y * limit / speed);
         }
         return;
     }
@@ -434,7 +498,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     NSUInteger serial = ++self.resonanceSerial;
     BOOL grand = strength >= 0.75;
     NSTimeInterval delay = grand ? 2.32 : (strength <= 0.34 ? 0.55 : 1.35);
-    if (strength <= 0.34) self.insightRelease = CACurrentMediaTime() + delay;
+    if (!grand) self.insightRelease = CACurrentMediaTime() + delay;
     if (grand) {
         [self.pet reactToGrandWave];
         self.grandUntil = CACurrentMediaTime() + delay + 3.10;
@@ -446,7 +510,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     }
     if (strength > 0.34) [self play:@"charge"];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (serial != self.resonanceSerial) return;
+        if (serial != self.resonanceSerial || self.exiting) return;
         if (grand) {
             self.grandUntil = CACurrentMediaTime() + 3.10;
             [self play:@"grandstrike"];
@@ -621,18 +685,18 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     if (count) {
         [self play:@"absorb"];
         [self.offering measureLastOfferingWithCompletion:^(unsigned long long bytes, NSUInteger files) {
-        self.completingDrop = NO;
-        NSInteger before = (NSInteger)(self.charge / ChargeStep);
-        self.charge = fmin(3 * ChargeStep, self.charge + 60.0 * files);
-        self.pet.charge = self.charge / (3 * ChargeStep);
-        self.pet.level = (NSInteger)(self.charge / ChargeStep);
-        if (self.pet.level > before) [self play:@"constellation"];
-        [self saveCharge];
-        if (CACurrentMediaTime() >= fmax(self.grandUntil, self.insightRelease)) {
-            NSInteger tier = bytes < 100ULL*1024*1024 ? 1 : bytes < 500ULL*1024*1024 ? 2 : bytes < 1024ULL*1024*1024 ? 3 : 4;
-            [self.pet reactToAbsorption:tier];
-            [self.effects mealAt:self.screenHeart tier:tier];
-        }
+            self.completingDrop = NO;
+            NSInteger before = (NSInteger)(self.charge / ChargeStep);
+            self.charge = fmin(3 * ChargeStep, self.charge + 60.0 * files);
+            self.pet.charge = self.charge / (3 * ChargeStep);
+            self.pet.level = (NSInteger)(self.charge / ChargeStep);
+            if (self.pet.level > before) [self play:@"constellation"];
+            [self saveCharge];
+            if (CACurrentMediaTime() >= fmax(self.grandUntil, self.insightRelease)) {
+                NSInteger tier = bytes < 100ULL*1024*1024 ? 1 : bytes < 500ULL*1024*1024 ? 2 : bytes < 1024ULL*1024*1024 ? 3 : 4;
+                [self.pet reactToAbsorption:tier];
+                [self.effects mealAt:self.screenHeart tier:tier];
+            }
         }];
     } else self.completingDrop = NO;
     [self showFileErrors:errors title:@"部分文件无法移到废纸篓"];

@@ -14,7 +14,7 @@ contents="$app/Contents"
 resources="$contents/Resources"
 mkdir -p "$contents/MacOS" "$resources" "$stage/BlueStar.iconset"
 
-xcrun --sdk macosx clang -arch x86_64 -mmacosx-version-min=10.15 \
+xcrun --sdk macosx clang -arch x86_64 -mmacosx-version-min=10.15.7 \
     -fobjc-arc -O2 -Wall -Wextra -Wunguarded-availability \
     -framework AppKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework ImageIO \
     -framework ApplicationServices -framework AVKit -framework AVFoundation \

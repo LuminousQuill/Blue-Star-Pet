@@ -339,13 +339,16 @@ static NSURL *BSFileURL(id value) {
     BOOL startedPress = down && !self.wasDown;
     self.wasDown = down;
     BOOL mayCatch = startedPress && !dragging && self.count + self.opening.count < BSLimit;
-    BOOL usesExternalWindow = self.candidate != nil;
-    for (BSReferenceBinding *binding in self.bindings) {
-        if (binding.accessibilityWindow) usesExternalWindow = YES;
-    }
     if (!self.count && !self.candidate && !mayCatch) {
         self.hasPreviousMouse = NO;
         return;
+    }
+    BOOL usesExternalWindow = self.candidate != nil;
+    for (BSReferenceBinding *binding in self.bindings) {
+        if (binding.accessibilityWindow) {
+            usesExternalWindow = YES;
+            break;
+        }
     }
     NSPoint mouse = [self mouseLocation];
     self.dragSpeed = self.hasPreviousMouse ? hypot(mouse.x - self.previousMouse.x, mouse.y - self.previousMouse.y) / dt : 0;
