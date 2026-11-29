@@ -90,8 +90,12 @@
 
 版本说明: [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.3.0)
 
+- [Blue-Star-Pet-macOS-Catalina-Intel.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-macOS-Catalina-Intel.zip) — 14.8 MB
 - [Blue-Star-Pet-Windows.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-Windows.zip) — 13.8 MB
 - [FILE_MANIFEST.md](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/FILE_MANIFEST.md) — 498 B
+- [macOS-FILE_MANIFEST.md](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-FILE_MANIFEST.md) — 588 B
+- [macOS-release-manifest.json](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-release-manifest.json) — 746 B
+- [macOS-SHA256SUMS.txt](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/macOS-SHA256SUMS.txt) — 105 B
 - [release-manifest.json](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/release-manifest.json) — 775 B
 - [SHA256SUMS.txt](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/SHA256SUMS.txt) — 92 B
 - [源码 ZIP](https://github.com/LuminousQuill/Blue-Star-Pet/archive/refs/tags/v1.3.0.zip)
