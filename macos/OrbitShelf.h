@@ -16,4 +16,3 @@
 - (void)dragExited;
 - (BOOL)performFileDrop:(id<NSDraggingInfo>)info inView:(NSView *)view heart:(NSPoint)heart;
 @end
-

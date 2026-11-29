@@ -128,13 +128,14 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     BOOL _dragInside;
     NSPoint _toes[BSLegCount], _gripTarget[BSLegCount], _gaze, _idleOffset, _idleDirection;
     CGFloat _grip[BSLegCount], _pressure, _idleWeight, _idleAge, _stageOpacity, _stageScale;
+    CGFloat _stageBeginningOpacity;
     BOOL _gripTargetValid[BSLegCount], _stageAppearing, _blink;
     NSInteger _idleAct, _idleIndex, _pointFeet[3], _mealTier, _hoverFoot, _lastLevel;
     NSUInteger _chartIndex;
     CFTimeInterval _idleStart, _nextIdle, _mealAt, _ejectAt, _stageAt, _grandAt, _upgradeAt;
     NSPanel *_meteorPanel;
     BSMeteorTrack _meteorTracks[2];
-    NSPoint _meteorOrigin;
+    NSPoint _meteorOrigin, _meteorLive;
     CGFloat _meteorImpact;
     NSInteger _meteorPattern, _meteorCount;
 }
@@ -234,6 +235,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
 }
 
 - (void)dealloc {
+    if (_meteorPanel.parentWindow) [_meteorPanel.parentWindow removeChildWindow:_meteorPanel];
     [_meteorPanel orderOut:nil];
     for (NSInteger i = 0; i < BSLegCount; i++) {
         if (_sprites[i]) CGImageRelease(_sprites[i]);
@@ -296,6 +298,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     CGFloat unit = NSWidth(self.bounds) / 360;
     CGFloat extent = 550 * unit;
     CGPoint middle = [self.window convertPointToScreen:[self convertPoint:self.heartCenter toView:nil]];
+    _meteorLive = middle;
     NSRect frame = NSMakeRect(middle.x - extent, middle.y - extent, 2 * extent, 2 * extent);
     if (!_meteorPanel) {
         _meteorPanel = [[NSPanel alloc] initWithContentRect:frame
@@ -323,6 +326,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     CGFloat unit = NSWidth(bounds) / 1100;
     NSRect frame = _meteorPanel.frame;
     NSPoint anchor = NSMakePoint((_meteorOrigin.x - NSMidX(frame)) / unit, (NSMidY(frame) - _meteorOrigin.y) / unit);
+    NSPoint live = NSMakePoint((_meteorLive.x - NSMidX(frame)) / unit, (NSMidY(frame) - _meteorLive.y) / unit);
     CGContextTranslateCTM(context, NSMidX(bounds), NSMidY(bounds));
     CGContextScaleCTM(context, unit, unit);
     for (NSInteger i = 0; i < _meteorCount; ++i) {
@@ -331,14 +335,14 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
         CGFloat intensity = _idleWeight * (i == 0 ? 1 : .54);
         CGFloat age = fmin(_idleAge, track->impact);
         CGFloat tether = 1 - Ease((age - track->turn) / (track->impact - track->turn));
-        CGPoint head = Add(MeteorPosition(track, age), Scale(anchor, tether));
+        CGPoint head = Add(MeteorPosition(track, age), Add(Scale(anchor, tether), Scale(live, 1 - tether)));
         CGPoint prior = head;
         for (NSInteger segment = 1; segment <= 14; ++segment) {
             CGFloat sampleAge = age - segment * .009;
             CGFloat life = intensity * (1 - Clamp((_idleAge - sampleAge) / .125));
             if (sampleAge < track->start || life <= 0) break;
             CGFloat sampleTether = 1 - Ease((sampleAge - track->turn) / (track->impact - track->turn));
-            CGPoint sample = Add(MeteorPosition(track, sampleAge), Scale(anchor, sampleTether));
+            CGPoint sample = Add(MeteorPosition(track, sampleAge), Add(Scale(anchor, sampleTether), Scale(live, 1 - sampleTether)));
             CGContextSetLineWidth(context, .48 + 3.6 * life);
             CGContextSetRGBStrokeColor(context, .51 + .32 * life, .88, 1, life * .8);
             CGContextMoveToPoint(context, prior.x, prior.y);
@@ -445,7 +449,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     CGFloat stageAge = now - _stageAt;
     CGFloat duration = _blink ? .27 : (_stageAppearing ? 1.52 : 1.16);
     CGFloat stage = Ease(stageAge / duration);
-    _stageOpacity = _stageAppearing ? stage : 1 - stage;
+    _stageOpacity = _stageBeginningOpacity + ((_stageAppearing ? 1 : 0) - _stageBeginningOpacity) * stage;
     if (!isfinite(_stageAt)) _stageOpacity = 1;
     _stageScale = .72 + .28 * _stageOpacity;
 }
@@ -950,6 +954,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
 - (void)reactToEjection { _ejectAt = CACurrentMediaTime(); }
 - (void)reactToGrandWave { _grandAt = CACurrentMediaTime(); }
 - (void)reactToAppearance:(BOOL)appearing {
+    _stageBeginningOpacity = !isfinite(_stageAt) && appearing ? 0 : _stageOpacity;
     _stageAppearing = appearing;
     _stageAt = CACurrentMediaTime();
     _blink = NO;

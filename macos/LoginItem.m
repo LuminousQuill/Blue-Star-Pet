@@ -60,4 +60,3 @@ static NSString *const BSAgentLabel = @"com.luminousquill.bluestarpet.macos.logi
 }
 
 @end
-

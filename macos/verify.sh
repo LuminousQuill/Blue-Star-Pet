@@ -17,7 +17,7 @@ ditto -x -k "$archive" "$scratch"
 app="$scratch/Blue Star Pet.app"
 binary="$app/Contents/MacOS/BlueStar"
 test -x "$binary"
-xcrun lipo -verify_arch x86_64 "$binary"
+xcrun lipo "$binary" -verify_arch x86_64
 codesign --verify --deep --strict --verbose=2 "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = 10.15.7
 sw_vers

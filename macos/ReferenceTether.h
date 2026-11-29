@@ -3,6 +3,7 @@
 @interface BSReferenceTether : NSObject
 @property(nonatomic, readonly) NSUInteger count;
 @property(nonatomic, copy) void (^fileAttached)(NSURL *url);
+@property(nonatomic, copy) void (^previewFailed)(NSURL *url, NSString *message);
 - (instancetype)initWithPetWindow:(NSWindow *)window
                        footPoints:(NSArray<NSValue *> *(^)(void))footPoints
                        gripChanged:(void (^)(NSUInteger foot, CGFloat progress, BOOL attached, NSPoint globalContact))gripChanged
@@ -15,7 +16,3 @@
 - (void)raiseReferences;
 - (void)detachAll;
 @end
-
-
-
-

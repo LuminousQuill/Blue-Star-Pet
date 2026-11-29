@@ -32,7 +32,7 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns --output "$resources/BlueStar.icns" "$stage/BlueStar.iconset"
 
-xcrun lipo -verify_arch x86_64 "$contents/MacOS/BlueStar"
+xcrun lipo "$contents/MacOS/BlueStar" -verify_arch x86_64
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 archive="Blue-Star-Pet-macOS-Catalina-Intel.zip"

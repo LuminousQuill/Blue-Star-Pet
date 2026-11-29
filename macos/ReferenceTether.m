@@ -28,17 +28,33 @@ static CGFloat BSDesktopTop(void) {
     return NSMaxY(NSScreen.screens.firstObject.frame);
 }
 
-static NSRect BSWindowFrame(AXUIElementRef element) {
-    id p = BSAttribute(element, kAXPositionAttribute);
-    id s = BSAttribute(element, kAXSizeAttribute);
+static NSRect BSWindowSnapshot(AXUIElementRef element, BOOL *miniaturized, id *document) {
+    if (!element) return NSZeroRect;
+    NSArray *keys = @[
+        (__bridge NSString *)kAXPositionAttribute,
+        (__bridge NSString *)kAXSizeAttribute,
+        (__bridge NSString *)kAXMinimizedAttribute,
+        (__bridge NSString *)kAXDocumentAttribute
+    ];
+    CFArrayRef result = NULL;
+    AXError status = AXUIElementCopyMultipleAttributeValues(element, (__bridge CFArrayRef)keys, 0, &result);
+    NSArray *values = CFBridgingRelease(result);
+    if (status != kAXErrorSuccess || values.count != keys.count) return NSZeroRect;
+    id reduced = values[2];
+    if (CFGetTypeID((__bridge CFTypeRef)reduced) == CFBooleanGetTypeID() && [reduced boolValue]) {
+        if (miniaturized) *miniaturized = YES;
+        return NSZeroRect;
+    }
+    if (document && ([values[3] isKindOfClass:NSString.class] || [values[3] isKindOfClass:NSURL.class])) *document = values[3];
+    id p = values[0];
+    id s = values[1];
     CGPoint origin;
     CGSize size;
-    if (!p || !s || CFGetTypeID((__bridge CFTypeRef)p) != AXValueGetTypeID() ||
+    if (CFGetTypeID((__bridge CFTypeRef)p) != AXValueGetTypeID() ||
         CFGetTypeID((__bridge CFTypeRef)s) != AXValueGetTypeID() || !AXValueGetValue((__bridge AXValueRef)p, kAXValueCGPointType, &origin) ||
         !AXValueGetValue((__bridge AXValueRef)s, kAXValueCGSizeType, &size)) return NSZeroRect;
     return NSMakeRect(origin.x, BSDesktopTop() - origin.y - size.height, size.width, size.height);
 }
-
 static BOOL BSMovable(AXUIElementRef element) {
     Boolean settable = false;
     return AXUIElementIsAttributeSettable(element, kAXPositionAttribute, &settable) == kAXErrorSuccess && settable;
@@ -73,6 +89,7 @@ static NSURL *BSFileURL(id value) {
 @property(nonatomic, strong) id accessibilityWindow;
 @property(nonatomic, strong) NSPanel *panel;
 @property(nonatomic, strong) NSURL *file;
+@property(nonatomic, strong) NSURL *canonicalFile;
 @property(nonatomic) NSUInteger foot;
 @property(nonatomic) int edge;
 @property(nonatomic) double fraction;
@@ -87,15 +104,22 @@ static NSURL *BSFileURL(id value) {
 @implementation BSReferenceBinding
 @end
 
+@interface BSReferenceRequest : NSObject
+@property(nonatomic, strong) NSURL *url;
+@property(nonatomic) NSInteger foot;
+@property(nonatomic) BOOL previewStarted;
+@end
+
+@implementation BSReferenceRequest
+@end
 @interface BSReferenceTether ()
 @property(nonatomic, weak) NSWindow *petWindow;
 @property(nonatomic, copy) NSArray<NSValue *> *(^footPoints)(void);
 @property(nonatomic, copy) void (^gripChanged)(NSUInteger, CGFloat, BOOL, NSPoint);
 @property(nonatomic, copy) void (^fileDetached)(NSURL *, BOOL);
 @property(nonatomic, strong) NSMutableArray<BSReferenceBinding *> *bindings;
-@property(nonatomic, strong) NSMutableDictionary<NSURL *, NSNumber *> *opening;
+@property(nonatomic, strong) NSMutableDictionary<NSURL *, BSReferenceRequest *> *opening;
 @property(nonatomic, strong) BSReferenceBinding *candidate;
-@property(nonatomic) NSUInteger generation;
 @property(nonatomic) CFTimeInterval contactSince;
 @property(nonatomic) NSUInteger contactFoot;
 @property(nonatomic) NSRect candidateFrame;
@@ -139,7 +163,7 @@ static NSURL *BSFileURL(id value) {
 - (NSRect)frameFor:(BSReferenceBinding *)binding {
     if (binding.panel) return binding.panel.isVisible && !binding.panel.isMiniaturized ? binding.panel.frame : NSZeroRect;
     AXUIElementRef element = [self elementFor:binding];
-    return [BSAttribute(element, kAXMinimizedAttribute) boolValue] ? NSZeroRect : BSWindowFrame(element);
+    return BSWindowSnapshot(element, NULL, NULL);
 }
 
 - (BOOL)isAttached:(id)element {
@@ -151,7 +175,7 @@ static NSURL *BSFileURL(id value) {
 
 - (BOOL)isFootFree:(NSUInteger)foot {
     for (BSReferenceBinding *binding in self.bindings) if (binding.foot == foot || [binding.secondaryFeet containsObject:@(foot)]) return NO;
-    if ([self.opening.allValues containsObject:@(foot)]) return NO;
+    for (BSReferenceRequest *request in self.opening.allValues) if ((NSUInteger)request.foot == foot) return NO;
     return YES;
 }
 
@@ -213,9 +237,8 @@ static NSURL *BSFileURL(id value) {
 }
 
 - (void)detachAll {
-    self.generation++;
     [self clearCandidate];
-    for (NSURL *url in self.opening.copy) self.fileDetached(url, YES);
+    for (BSReferenceRequest *request in self.opening.allValues) self.fileDetached(request.url, YES);
     [self.opening removeAllObjects];
     for (BSReferenceBinding *binding in self.bindings.copy) [self remove:binding restore:YES];
 }
@@ -233,7 +256,7 @@ static NSURL *BSFileURL(id value) {
         BSReferenceBinding *match = nil;
         for (id window in BSWindows(pid)) {
             AXUIElementRef element = (__bridge AXUIElementRef)window;
-            NSRect frame = BSWindowFrame(element);
+            NSRect frame = BSWindowSnapshot(element, NULL, NULL);
             if (fabs(frame.origin.x - bounds.origin.x) > 6 ||
                 fabs(BSDesktopTop() - NSMaxY(frame) - bounds.origin.y) > 6 ||
                 fabs(NSWidth(frame) - bounds.size.width) > 8 || fabs(NSHeight(frame) - bounds.size.height) > 8) continue;
@@ -325,10 +348,13 @@ static NSURL *BSFileURL(id value) {
     NSMutableArray<NSValue *> *frames = [NSMutableArray array];
     NSArray<BSReferenceBinding *> *bindings = self.bindings.copy;
     for (BSReferenceBinding *binding in bindings) {
-        NSRect frame = binding.panel || trusted ? [self frameFor:binding] : NSZeroRect;
+        BOOL miniaturized = NO;
+        id document = nil;
+        NSRect frame = binding.panel ? [self frameFor:binding] :
+            trusted ? BSWindowSnapshot([self elementFor:binding], &miniaturized, &document) : NSZeroRect;
         if (binding.file && !binding.panel && !NSIsEmptyRect(frame)) {
-            NSURL *current = BSFileURL(BSAttribute([self elementFor:binding], kAXDocumentAttribute));
-            if (current && ![current isEqual:binding.file]) {
+            NSURL *current = BSFileURL(document);
+            if (current && ![current isEqual:binding.canonicalFile]) {
                 [frames addObject:[NSValue valueWithRect:NSZeroRect]];
                 [self remove:binding restore:YES];
                 continue;
@@ -340,7 +366,7 @@ static NSURL *BSFileURL(id value) {
         if (NSIsEmptyRect(frame) || !validFoot) {
             // AX calls can occasionally time out while an external app is busy.
             if ((!trusted && !binding.panel) || binding.panel || !validFoot ||
-                [BSAttribute([self elementFor:binding], kAXMinimizedAttribute) boolValue] ||
+                miniaturized ||
                 ++binding.unreadableTicks >= 4) [self remove:binding restore:YES];
             continue;
         }
@@ -448,13 +474,18 @@ static NSURL *BSFileURL(id value) {
     return scroll;
 }
 
-- (void)makePreviewForFile:(NSURL *)url nearFoot:(NSInteger)foot generation:(NSUInteger)generation {
+- (void)makePreviewForFile:(NSURL *)url request:(BSReferenceRequest *)request {
+    if (self.opening[url] != request || request.previewStarted) return;
+    request.previewStarted = YES;
     void (^prepared)(id) = ^(id object) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation != self.generation || !self.opening[url]) return;
-            [self finishFile:url binding:nil nearFoot:foot content:[self previewWithObject:object]];
+            if (self.opening[url] != request) return;
+            [self finishFile:url binding:nil content:[self previewWithObject:object]];
         });
     };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (self.opening[url] == request) prepared(nil);
+    });
     static dispatch_queue_t preparationQueue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -503,19 +534,21 @@ static NSURL *BSFileURL(id value) {
         }
     });
 }
-- (BOOL)finishFile:(NSURL *)url binding:(BSReferenceBinding *)binding nearFoot:(NSInteger)preferred content:(NSView *)content {
+- (BOOL)finishFile:(NSURL *)url binding:(BSReferenceBinding *)binding content:(NSView *)content {
+    BSReferenceRequest *request = self.opening[url];
     [self.opening removeObjectForKey:url];
     NSArray<NSValue *> *feet = self.footPoints();
-    NSUInteger foot = [self freeFoot:preferred points:feet];
+    NSUInteger foot = [self freeFoot:request.foot points:feet];
     if (self.count >= BSLimit || foot >= feet.count) {
-        self.fileDetached(url, YES);
+        self.fileDetached(request.url, YES);
         return NO;
     }
     NSPoint position = feet[foot].pointValue;
     [self clearCandidate];
     if (!binding) {
         if (!content) {
-            self.fileDetached(url, YES);
+            self.fileDetached(request.url, YES);
+            if (self.previewFailed) self.previewFailed(request.url, @"无法预览此文件，已送回星轨");
             return NO;
         }
         binding = [BSReferenceBinding new];
@@ -540,24 +573,25 @@ static NSURL *BSFileURL(id value) {
     NSRect frame = [self frameFor:binding];
     if (NSIsEmptyRect(frame)) {
         [binding.panel close];
-        self.fileDetached(url, YES);
+        self.fileDetached(request.url, YES);
         return NO;
     }
-    binding.file = url;
+    binding.file = request.url;
+    binding.canonicalFile = url;
     BSTContact contact = BSTNearest(BSGeometry(frame), (BSTPoint){position.x, position.y});
     [self attach:binding frame:frame foot:foot contact:contact];
     return YES;
 }
 
-- (void)findFile:(NSURL *)url pid:(pid_t)pid nearFoot:(NSInteger)preferred generation:(NSUInteger)generation attempts:(NSUInteger)attempts {
-    if (generation != self.generation || !self.opening[url]) return;
+- (void)findFile:(NSURL *)url pid:(pid_t)pid request:(BSReferenceRequest *)request attempts:(NSUInteger)attempts {
+    if (self.opening[url] != request) return;
     if (AXIsProcessTrusted() && pid > 0) {
         BSReferenceBinding *match = nil;
         for (id window in BSWindows(pid)) {
             AXUIElementRef element = (__bridge AXUIElementRef)window;
             if (![BSFileURL(BSAttribute(element, kAXDocumentAttribute)) isEqual:url] ||
                 [BSAttribute(element, kAXMinimizedAttribute) boolValue] || !BSMovable(element) ||
-                NSIsEmptyRect(BSWindowFrame(element))) continue;
+                NSIsEmptyRect(BSWindowSnapshot(element, NULL, NULL))) continue;
             if (match || [self isAttached:window]) {
                 match = nil;
                 break;
@@ -566,23 +600,23 @@ static NSURL *BSFileURL(id value) {
             match.accessibilityWindow = window;
         }
         if (match) {
-            [self finishFile:url binding:match nearFoot:preferred content:nil];
+            [self finishFile:url binding:match content:nil];
             return;
         }
         if (attempts) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-                [self findFile:url pid:pid nearFoot:preferred generation:generation attempts:attempts - 1];
+                [self findFile:url pid:pid request:request attempts:attempts - 1];
             });
             return;
         }
     }
-    [self makePreviewForFile:url nearFoot:preferred generation:generation];
+    [self makePreviewForFile:url request:request];
 }
 
 - (BOOL)canPinURL:(NSURL *)url nearFoot:(NSInteger)foot {
     url = BSFileURL(url);
     if (!url || self.count + self.opening.count >= BSLimit || self.opening[url]) return NO;
-    for (BSReferenceBinding *binding in self.bindings) if ([url isEqual:binding.file]) return NO;
+    for (BSReferenceBinding *binding in self.bindings) if ([url isEqual:binding.canonicalFile]) return NO;
     NSArray<NSValue *> *feet = self.footPoints();
     NSUInteger available = [self freeFoot:foot points:feet];
     if (available >= feet.count || (foot >= 0 && available != (NSUInteger)foot)) return NO;
@@ -597,44 +631,40 @@ static NSURL *BSFileURL(id value) {
     return YES;
 }
 
-- (BOOL)openAndPinURL:(NSURL *)url nearFoot:(NSInteger)foot {
-    if (![self canPinURL:url nearFoot:foot]) return NO;
-    url = BSFileURL(url);
-    NSArray<NSValue *> *feet = self.footPoints();
-    foot = (NSInteger)[self freeFoot:foot points:feet];
-    NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
-    self.opening[url] = @(foot);
-    NSUInteger generation = self.generation;
-    if (!AXIsProcessTrusted()) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self findFile:url pid:0 nearFoot:foot generation:generation attempts:0];
-        });
+- (BSReferenceRequest *)requestForOriginalURL:(NSURL *)original canonicalURL:(NSURL *)url nearFoot:(NSInteger)foot {
+    BSReferenceRequest *request = [BSReferenceRequest new];
+    request.url = original;
+    request.foot = (NSInteger)[self freeFoot:foot points:self.footPoints()];
+    self.opening[url] = request;
+    return request;
+}
+
+- (BOOL)openAndPinURL:(NSURL *)original nearFoot:(NSInteger)foot {
+    if (![self canPinURL:original nearFoot:foot]) return NO;
+    NSURL *url = BSFileURL(original);
+    BSReferenceRequest *request = [self requestForOriginalURL:original canonicalURL:url nearFoot:foot];
+    if (![self hasWindowAccess]) {
+        [self makePreviewForFile:url request:request];
         return YES;
     }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        [self makePreviewForFile:url request:request];
+    });
     NSWorkspaceOpenConfiguration *configuration = [NSWorkspaceOpenConfiguration configuration];
-    [workspace openURL:url configuration:configuration completionHandler:^(NSRunningApplication *app, NSError *error) {
+    [NSWorkspace.sharedWorkspace openURL:url configuration:configuration completionHandler:^(NSRunningApplication *app, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self findFile:url pid:error ? 0 : app.processIdentifier nearFoot:foot generation:generation attempts:12];
+            [self findFile:url pid:error ? 0 : app.processIdentifier request:request attempts:12];
         });
     }];
     return YES;
 }
 
-
-- (BOOL)openPreviewAndPinURL:(NSURL *)url nearFoot:(NSInteger)foot {
-    if (![self canPinURL:url nearFoot:foot]) return NO;
-    url = BSFileURL(url);
-    foot = (NSInteger)[self freeFoot:foot points:self.footPoints()];
-    self.opening[url] = @(foot);
-    [self makePreviewForFile:url nearFoot:foot generation:self.generation];
+- (BOOL)openPreviewAndPinURL:(NSURL *)original nearFoot:(NSInteger)foot {
+    if (![self canPinURL:original nearFoot:foot]) return NO;
+    NSURL *url = BSFileURL(original);
+    BSReferenceRequest *request = [self requestForOriginalURL:original canonicalURL:url nearFoot:foot];
+    [self makePreviewForFile:url request:request];
     return YES;
 }
+
 @end
-
-
-
-
-
-
-
-

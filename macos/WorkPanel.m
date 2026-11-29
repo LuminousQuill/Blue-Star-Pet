@@ -225,6 +225,7 @@ static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
     NSString *key = sender.identifier;
     if ([key isEqual:@"page"]) {
         if (self.minutes) {
+            [self.panel makeFirstResponder:nil];
             self.enteredMinutes = MIN(self.minutes.intValue, 999);
             self.enteredSeconds = MIN(self.seconds.intValue, 59);
         }
@@ -239,6 +240,7 @@ static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
         return;
     }
     if ([key isEqual:@"insightStart"]) {
+        [self.panel makeFirstResponder:nil];
         NSInteger minutes, seconds;
         if (!BSReadTime(self.minutes.stringValue, 999, &minutes) ||
             !BSReadTime(self.seconds.stringValue, 59, &seconds) || minutes + seconds == 0) {
@@ -312,6 +314,3 @@ static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
 }
 
 @end
-
-
-

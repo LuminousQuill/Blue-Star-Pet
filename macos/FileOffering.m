@@ -177,10 +177,16 @@ static NSNumber *AskFinder(NSString *command, NSDictionary **error)
         [confirm addButtonWithTitle:@"清空废纸篓"];
         [NSApp activateIgnoringOtherApps:YES];
         if ([confirm runModal] != NSAlertSecondButtonReturn) { completion(NO, nil); return; }
-        NSNumber *remaining = AskFinder(@"empty trash\nreturn count of items of trash", &scriptError);
-        if (remaining && !remaining.integerValue) {
+        // The confirmation dialog can be open while Finder's Trash changes.
+        // Sample again in the same command that performs the confirmed action.
+        NSNumber *removed = AskFinder(@"set beforeCount to count of items of trash\n"
+            @"if beforeCount is 0 then return 0\n"
+            @"empty trash\n"
+            @"if (count of items of trash) is 0 then return beforeCount\n"
+            @"return -1", &scriptError);
+        if (removed && removed.integerValue >= 0) {
             [NSUserDefaults.standardUserDefaults setObject:@[] forKey:HistoryKey];
-            completion(YES, nil);
+            completion(removed.integerValue > 0, nil);
             return;
         }
         if ([scriptError[NSAppleScriptErrorNumber] integerValue] == -128) {

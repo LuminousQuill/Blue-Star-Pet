@@ -199,6 +199,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     } fileDetached:^(NSURL *url, BOOL restoreStar) {
         if (restoreStar && url) [weak.pet.orbitShelf addURLs:@[url] direction:1];
     }];
+    self.references.previewFailed = ^(NSURL *url, NSString *message) { [weak subtitle:message]; };
     self.commands = [[BSWorkPanel alloc] initWithReadState:^NSDictionary *{ return [weak commandState]; }
         action:^(NSString *name, id value) { [weak performCommand:name value:value]; }];
 }

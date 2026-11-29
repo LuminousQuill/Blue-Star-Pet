@@ -104,6 +104,3 @@ void BSRunWorkChecks(void) {
     }
     [panel close];
 }
-
-
-

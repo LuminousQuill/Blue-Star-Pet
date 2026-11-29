@@ -107,5 +107,3 @@ void BSRunTetherChecks(NSURL *temporaryDirectory) {
     assert(tether.count == 0 && restored.count == 2 && grips.count == 0);
     [pet close];
 }
-
-
