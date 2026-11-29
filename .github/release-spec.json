@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": {
     "name": "Blue-Star Pet",
-    "description": "以碧蓝新星为原型的 Windows 与 Intel Mac 同人桌宠，支持共鸣、文件星轨与窗口夹持。",
+    "description": "以碧蓝新星为原型的 Windows 与 Intel Mac 同人桌宠，支持新星之声、文件星轨与窗口夹持。",
     "repository": "LuminousQuill/Blue-Star-Pet"
   },
   "release": {
@@ -56,8 +56,17 @@
     "path": "assets/preview.gif",
     "description": "碧蓝新星桌宠运行演示。"
   }, {
+    "path": "docs/assets/work-commands.png",
+    "description": "右键打开的完整四色工作指令盘。"
+  }, {
     "path": "docs/assets/instinct-nova-range.png",
-    "description": "本能 · 收容设置中的新星之声范围滑块，当前为 100%。"
+    "description": "完整的「本能 · 收容设置」面板，包含音量、新星之声范围、外观和启动选项。"
+  }, {
+    "path": "docs/assets/file-orbit.png",
+    "description": "三颗暂存小星，以及其中一批文件的清单和释放按钮。"
+  }, {
+    "path": "docs/assets/window-grip.png",
+    "description": "桌宠用脚尖夹住示例文本窗口，窗口边缘和缩放手柄完整可见。"
   }],
   "artifacts": [{
     "path": "release-build/Blue-Star-Pet-Windows.zip",
