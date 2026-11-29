@@ -13,9 +13,8 @@ static NSArray<NSNumber *> *FileIdentity(NSString *path)
 }
 
 @implementation BSFileOffering {
-    unsigned long long _lastBytes;
-    NSUInteger _lastFileCount;
     NSSet<NSURL *> *_lastTrashedURLs;
+    NSArray<NSURL *> *_lastTrashLocations;
 }
 
 - (NSArray<NSArray<NSDictionary *> *> *)history
@@ -32,8 +31,6 @@ static NSArray<NSNumber *> *FileIdentity(NSString *path)
     return self.history.lastObject.count;
 }
 
-- (unsigned long long)lastBytes { return _lastBytes; }
-- (NSUInteger)lastFileCount { return _lastFileCount; }
 - (NSSet<NSURL *> *)lastTrashedURLs { return _lastTrashedURLs ?: NSSet.set; }
 
 static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
@@ -56,6 +53,17 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
     if (*count == before) (*count)++;
 }
 
+- (void)measureLastOfferingWithCompletion:(void (^)(unsigned long long, NSUInteger))completion
+{
+    NSArray<NSURL *> *locations = _lastTrashLocations;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        unsigned long long bytes = 0;
+        NSUInteger count = 0;
+        for (NSURL *url in locations) Measure(url, &bytes, &count);
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(bytes, count); });
+    });
+}
+
 - (NSUInteger)trashURLs:(NSArray<NSURL *> *)urls errors:(NSMutableArray<NSString *> *)errors
 {
     NSFileManager *files = NSFileManager.defaultManager;
@@ -63,8 +71,7 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
     NSMutableArray *batch = NSMutableArray.array;
     NSMutableSet *seen = NSMutableSet.set;
     NSMutableSet *successful = NSMutableSet.set;
-    _lastBytes = 0;
-    _lastFileCount = 0;
+    NSMutableArray<NSURL *> *locations = NSMutableArray.array;
     for (NSURL *item in urls) {
         if (!item.isFileURL || (item.host.length > 0 &&
             [item.host caseInsensitiveCompare:@"localhost"] != NSOrderedSame)) continue;
@@ -97,12 +104,13 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
             if (batch.count == 1) [history addObject:batch];
             [NSUserDefaults.standardUserDefaults setObject:history forKey:HistoryKey];
             [successful addObject:item];
-            Measure(trashed, &_lastBytes, &_lastFileCount);
+            [locations addObject:trashed];
             continue;
         }
         [errors addObject:path.lastPathComponent];
     }
     _lastTrashedURLs = successful.copy;
+    _lastTrashLocations = locations.copy;
     return batch.count;
 }
 
@@ -141,5 +149,55 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
     NSURL *trash = [NSFileManager.defaultManager URLForDirectory:NSTrashDirectory
         inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:NULL];
     return trash && [NSWorkspace.sharedWorkspace openURL:trash];
+}
+
+static NSNumber *AskFinder(NSString *command, NSDictionary **error)
+{
+    NSString *source = [NSString stringWithFormat:@"tell application \"Finder\"\n%@\nend tell", command];
+    NSAppleScript *script = [[NSAppleScript alloc] initWithSource:source];
+    NSAppleEventDescriptor *result = [script executeAndReturnError:error];
+    return result ? @(result.int32Value) : nil;
+}
+
+- (void)emptySystemTrashWithCompletion:(void (^)(BOOL, NSString *))completion
+{
+    NSDictionary *scriptError = nil;
+    NSNumber *count = AskFinder(@"return count of items of trash", &scriptError);
+    if (count && !count.integerValue) {
+        [NSUserDefaults.standardUserDefaults setObject:@[] forKey:HistoryKey];
+        completion(NO, nil);
+        return;
+    }
+    if (count) {
+        NSAlert *confirm = [NSAlert new];
+        confirm.alertStyle = NSAlertStyleWarning;
+        confirm.messageText = @"清空废纸篓？";
+        confirm.informativeText = @"Finder 将永久删除废纸篓中的所有项目，包括由其他应用移入的文件。";
+        [confirm addButtonWithTitle:@"取消"];
+        [confirm addButtonWithTitle:@"清空废纸篓"];
+        [NSApp activateIgnoringOtherApps:YES];
+        if ([confirm runModal] != NSAlertSecondButtonReturn) { completion(NO, nil); return; }
+        NSNumber *remaining = AskFinder(@"empty trash\nreturn count of items of trash", &scriptError);
+        if (remaining && !remaining.integerValue) {
+            [NSUserDefaults.standardUserDefaults setObject:@[] forKey:HistoryKey];
+            completion(YES, nil);
+            return;
+        }
+        if ([scriptError[NSAppleScriptErrorNumber] integerValue] == -128) {
+            completion(NO, nil);
+            return;
+        }
+    }
+    NSAlert *fallback = [NSAlert new];
+    fallback.messageText = @"Finder 未确认废纸篓已清空";
+    fallback.informativeText = @"可以打开系统废纸篓，在 Finder 中完成操作。";
+    [fallback addButtonWithTitle:@"打开废纸篓"];
+    [fallback addButtonWithTitle:@"取消"];
+    [NSApp activateIgnoringOtherApps:YES];
+    if ([fallback runModal] == NSAlertFirstButtonReturn && ![self openTrash]) {
+        completion(NO, @"无法打开系统废纸篓");
+        return;
+    }
+    completion(NO, @"Finder 未确认废纸篓已清空");
 }
 @end

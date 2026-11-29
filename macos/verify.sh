@@ -28,3 +28,27 @@ process=$!
 sleep 5
 if ! kill -0 "$process" 2>/dev/null; then cat "$scratch/launch.log"; exit 1; fi
 echo "Packaged desktop process is running (PID $process)."
+kill "$process"
+wait "$process" || true
+process=""
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$root"
+checks="$scratch/DesktopChecks.app"
+ditto "$app" "$checks"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.luminousquill.bluestarpet.checks.$$" "$checks/Contents/Info.plist"
+sources=()
+for file in macos/*.m; do
+    if [[ "$file" != macos/main.m ]]; then sources+=("$file"); fi
+done
+xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Imacos \
+    -framework AppKit -framework Foundation -framework ApplicationServices -framework CoreGraphics \
+    -framework QuartzCore -framework ImageIO -framework AVKit -framework AVFoundation \
+    "${sources[@]}" macos/tests/*.m -o "$checks/Contents/MacOS/BlueStar"
+codesign --force --sign - "$checks"
+mkdir -p "$scratch/fixtures"
+"$checks/Contents/MacOS/BlueStar" "$scratch/fixtures"
+if [[ -n "${RUNNER_TEMP:-}" ]]; then
+    mkdir -p "$RUNNER_TEMP/pet-verification"
+    cp "$scratch/fixtures"/layout-*.png "$RUNNER_TEMP/pet-verification/"
+fi
