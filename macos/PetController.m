@@ -8,6 +8,7 @@
 #import "ResonanceEffects.h"
 #import "Roaming.h"
 #import <math.h>
+#include <dlfcn.h>
 #import <QuartzCore/QuartzCore.h>
 
 static const CGFloat PetSize = 360;
@@ -45,6 +46,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
 @property(nonatomic) NSTimeInterval grandUntil;
 @property(nonatomic) NSTimeInterval insightRelease;
 @property(nonatomic) BOOL insightWavePending;
+@property(nonatomic) BOOL trashWavePending;
 @property(nonatomic) NSTimeInterval charge;
 @property(nonatomic) NSTimeInterval insightEnd;
 @property(nonatomic) NSUInteger resonanceSerial;
@@ -97,6 +99,8 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     self.roam = [BSRoaming new];
     [self setSizePercent:[defaults integerForKey:SizeKey]];
     [self setupInteractions];
+    __weak BSPetController *weak = self;
+    [self.offering startObservingTrashWithHandler:^{ weak.trashWavePending = YES; }];
     self.panel.level = [defaults boolForKey:TopKey] ? NSFloatingWindowLevel : NSNormalWindowLevel;
     self.panel.ignoresMouseEvents = YES;
     [self recall:nil];
@@ -130,6 +134,7 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
 - (void)applicationWillTerminate:(NSNotification *)notification
 {
     [self.commands close];
+    [self.offering stopObservingTrash];
     [self.references detachAll];
     [self.effects close];
     [self saveCharge];
@@ -290,6 +295,12 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     if (self.insightWavePending && now >= self.grandUntil) {
         self.insightWavePending = NO;
         [self resonate:0.3];
+    }
+    if (self.trashWavePending && !self.exiting && now >= fmax(self.grandUntil, self.insightRelease)) {
+        self.trashWavePending = NO;
+        BOOL grand = self.charge >= 3 * ChargeStep;
+        if (grand) { self.charge = 0; self.pet.charge = 0; [self saveCharge]; }
+        [self resonate:grand ? 1.0 : .5];
     }
     self.lastTick = now;
     if (now - self.lastSave >= 10) {
@@ -546,6 +557,10 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     } else if ([action isEqual:@"refraction"]) {
         self.effects.desktopRefractionEnabled = [value boolValue];
         [d setBool:self.effects.desktopRefractionEnabled forKey:RefractionKey];
+        if (self.effects.desktopRefractionEnabled) {
+            bool (*request)(void) = (bool (*)(void))dlsym(RTLD_DEFAULT, "CGRequestScreenCaptureAccess");
+            if (!request || !request()) [self subtitle:@"已启用光晕；桌面折射需要屏幕录制权限"];
+        }
     } else if ([action isEqual:@"insightStart"] || [action isEqual:@"insightCancel"]) {
         [self tick:nil];
         NSInteger seconds = [action isEqual:@"insightStart"] ? MAX(1, MIN(59999, [value integerValue])) : 0;
@@ -560,11 +575,8 @@ static NSString *const RefractionKey = @"PetDesktopRefraction";
     } else if ([action isEqual:@"embrace"]) {
         if (self.completingDrop) { [self subtitle:@"吸收处理中"]; return; }
         [self.offering emptySystemTrashWithCompletion:^(BOOL emptied, NSString *message) {
-            if (emptied) {
-                BOOL grand = self.charge >= 3 * ChargeStep;
-                if (grand) { self.charge = 0; self.pet.charge = 0; [self saveCharge]; }
-                [self resonate:grand ? 1.0 : .5];
-            } else if (message.length) [self subtitle:message];
+            if (emptied) self.trashWavePending = YES;
+            else if (message.length) [self subtitle:message];
             else [self subtitle:@"沉默不语"];
         }];
     } else if ([action isEqual:@"requestAccessibility"]) [self.references requestWindowAccess];

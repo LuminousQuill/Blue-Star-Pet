@@ -15,6 +15,25 @@
 - (void)tick;
 @end
 
+@interface BSFileOffering (Fixture)
+- (void)startObservingTrashAtURL:(NSURL *)url handler:(void (^)(void))handler;
+- (void)pollTrash;
+- (void)requestFinderEmptyWithCompletion:(void (^)(BOOL, NSString *))completion;
+@end
+
+@interface BSTrashObserverFixture : BSFileOffering
+@property(nonatomic, strong) NSURL *removeOnConfirmedEmpty;
+@end
+@implementation BSTrashObserverFixture
+- (void)requestFinderEmptyWithCompletion:(void (^)(BOOL, NSString *))completion
+{
+    NSCAssert([NSFileManager.defaultManager removeItemAtURL:self.removeOnConfirmedEmpty error:NULL],
+              @"Cannot simulate confirmed empty using the test fixture");
+    [self pollTrash];
+    completion(YES, nil);
+}
+@end
+
 @interface BSShelfDragFixture : NSObject
 @property(nonatomic, strong) NSPasteboard *draggingPasteboard;
 @property(nonatomic) NSPoint draggingLocation;
@@ -182,6 +201,52 @@ static void CheckSystemTrash(void)
     }
 }
 
+static void CheckTrashObserver(NSURL *directory)
+{
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *trash = [directory URLByAppendingPathComponent:@"observer-trash" isDirectory:YES];
+    NSCAssert([files createDirectoryAtURL:trash withIntermediateDirectories:NO attributes:nil error:NULL],
+              @"Cannot create observation fixture");
+    NSURL *item = [trash URLByAppendingPathComponent:@"item.txt"];
+    NSURL *restored = [directory URLByAppendingPathComponent:@"observer-restored.txt"];
+    BSTrashObserverFixture *offering = [BSTrashObserverFixture new];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id previousHistory = [defaults objectForKey:@"OfferingHistory"];
+    @try {
+        __block NSUInteger notifications = 0;
+        [offering startObservingTrashAtURL:trash handler:^{ notifications++; }];
+        [offering pollTrash];
+        NSCAssert(!notifications, @"Starting with empty Trash should be quiet");
+        Write(@"one", item);
+        [offering pollTrash];
+        NSCAssert([files removeItemAtURL:item error:NULL], @"Cannot simulate removing fixture");
+        [offering pollTrash];
+        [offering pollTrash];
+        NSCAssert(notifications == 1, @"External nonempty-to-empty transition should notify exactly once");
+
+        Write(@"two", item);
+        [offering pollTrash];
+        [defaults setObject:@[@[@{@"original":restored.path, @"trash":item.path, @"identity":Identity(item)}]]
+                     forKey:@"OfferingHistory"];
+        NSArray *recovered = [offering restoreWithErrors:NSMutableArray.array];
+        [offering pollTrash];
+        NSCAssert(recovered.count == 1 && notifications == 1, @"Application restore produced a duplicate event");
+
+        Write(@"three", item);
+        [offering pollTrash];
+        offering.removeOnConfirmedEmpty = item;
+        [offering emptySystemTrashWithCompletion:^(BOOL emptied, NSString *message) {
+            NSCAssert(emptied && !message, @"Simulated confirmation should succeed");
+        }];
+        [offering pollTrash];
+        NSCAssert(notifications == 1, @"Application clear must suppress a duplicate observation");
+    } @finally {
+        [offering stopObservingTrash];
+        if (previousHistory) [defaults setObject:previousHistory forKey:@"OfferingHistory"];
+        else [defaults removeObjectForKey:@"OfferingHistory"];
+    }
+}
+
 static void CheckExport(BSOrbitShelf *shelf, NSURL *directory)
 {
     NSURL *a = [directory URLByAppendingPathComponent:@"export-a.txt"];
@@ -327,6 +392,7 @@ void BSRunShelfChecks(NSURL *temporaryDirectory)
     CheckExport(shelf, temporaryDirectory);
     CheckRestore(temporaryDirectory);
     CheckSystemTrash();
+    CheckTrashObserver(temporaryDirectory);
     CheckStaging(temporaryDirectory);
     CheckStarDelivery(temporaryDirectory);
     CheckResonance();

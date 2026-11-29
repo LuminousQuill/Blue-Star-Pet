@@ -8,4 +8,6 @@
 - (NSArray<NSURL *> *)restoreWithErrors:(NSMutableArray<NSString *> *)errors;
 - (BOOL)openTrash;
 - (void)emptySystemTrashWithCompletion:(void (^)(BOOL emptied, NSString *message))completion;
+- (void)startObservingTrashWithHandler:(void (^)(void))handler;
+- (void)stopObservingTrash;
 @end

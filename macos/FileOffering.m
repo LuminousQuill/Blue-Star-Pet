@@ -1,8 +1,36 @@
 #import "FileOffering.h"
 #include <sys/stat.h>
+#include <dirent.h>
+#include <errno.h>
+#include <string.h>
 
 static NSString *const LegacyBatchKey = @"LatestOfferingBatch";
 static NSString *const HistoryKey = @"OfferingHistory";
+
+typedef NS_ENUM(NSInteger, BSTrashState) {
+    BSTrashUnknown, BSTrashEmpty, BSTrashHasItems
+};
+
+static BSTrashState ReadTrashState(NSURL *url)
+{
+    DIR *directory = url ? opendir(url.fileSystemRepresentation) : NULL;
+    if (!directory) return BSTrashUnknown;
+    BSTrashState result = BSTrashEmpty;
+    for (;;) {
+        errno = 0;
+        struct dirent *entry = readdir(directory);
+        if (!entry) {
+            if (errno) result = BSTrashUnknown;
+            break;
+        }
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..") ||
+            !strcmp(entry->d_name, ".DS_Store")) continue;
+        result = BSTrashHasItems;
+        break;
+    }
+    closedir(directory);
+    return result;
+}
 
 static NSArray<NSNumber *> *FileIdentity(NSString *path)
 {
@@ -15,6 +43,58 @@ static NSArray<NSNumber *> *FileIdentity(NSString *path)
 @implementation BSFileOffering {
     NSSet<NSURL *> *_lastTrashedURLs;
     NSArray<NSURL *> *_lastTrashLocations;
+    NSURL *_observedTrash;
+    NSTimer *_trashTimer;
+    void (^_trashHandler)(void);
+    BSTrashState _trashState;
+    BOOL _emptyingTrash;
+}
+
+- (void)dealloc { [_trashTimer invalidate]; }
+
+- (void)startObservingTrashWithHandler:(void (^)(void))handler
+{
+    NSURL *trash = [NSFileManager.defaultManager URLForDirectory:NSTrashDirectory
+        inDomain:NSUserDomainMask appropriateForURL:nil create:NO error:NULL];
+    [self startObservingTrashAtURL:trash handler:handler];
+}
+
+- (void)startObservingTrashAtURL:(NSURL *)url handler:(void (^)(void))handler
+{
+    [self stopObservingTrash];
+    if (!url || !handler) return;
+    _observedTrash = url;
+    _trashHandler = [handler copy];
+    _trashState = ReadTrashState(url);
+    __weak BSFileOffering *weakSelf = self;
+    _trashTimer = [NSTimer timerWithTimeInterval:4 repeats:YES block:^(NSTimer *timer) {
+        (void)timer;
+        [weakSelf pollTrash];
+    }];
+    _trashTimer.tolerance = 1;
+    [[NSRunLoop mainRunLoop] addTimer:_trashTimer forMode:NSRunLoopCommonModes];
+}
+
+- (void)stopObservingTrash
+{
+    [_trashTimer invalidate];
+    _trashTimer = nil;
+    _observedTrash = nil;
+    _trashHandler = nil;
+    _trashState = BSTrashUnknown;
+}
+
+- (void)pollTrash
+{
+    if (!_trashHandler || _emptyingTrash) return;
+    BSTrashState previous = _trashState;
+    _trashState = ReadTrashState(_observedTrash);
+    if (previous == BSTrashHasItems && _trashState == BSTrashEmpty) _trashHandler();
+}
+
+- (void)resetObservedTrash
+{
+    if (_trashHandler) _trashState = ReadTrashState(_observedTrash);
 }
 
 - (NSArray<NSArray<NSDictionary *> *> *)history
@@ -111,6 +191,7 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
     }
     _lastTrashedURLs = successful.copy;
     _lastTrashLocations = locations.copy;
+    if (successful.count) [self resetObservedTrash];
     return batch.count;
 }
 
@@ -141,6 +222,7 @@ static void Measure(NSURL *url, unsigned long long *bytes, NSUInteger *count)
             [errors addObject:original.lastPathComponent];
         }
     }
+    if (restored.count) [self resetObservedTrash];
     return [restored.reverseObjectEnumerator allObjects];
 }
 
@@ -160,6 +242,17 @@ static NSNumber *AskFinder(NSString *command, NSDictionary **error)
 }
 
 - (void)emptySystemTrashWithCompletion:(void (^)(BOOL, NSString *))completion
+{
+    if (_emptyingTrash) return;
+    _emptyingTrash = YES;
+    [self requestFinderEmptyWithCompletion:^(BOOL emptied, NSString *message) {
+        [self resetObservedTrash];
+        self->_emptyingTrash = NO;
+        completion(emptied, message);
+    }];
+}
+
+- (void)requestFinderEmptyWithCompletion:(void (^)(BOOL, NSString *))completion
 {
     NSDictionary *scriptError = nil;
     NSNumber *count = AskFinder(@"return count of items of trash", &scriptError);

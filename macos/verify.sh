@@ -47,8 +47,8 @@ xcrun clang -arch x86_64 -mmacosx-version-min=10.15 -fobjc-arc -Imacos \
     "${sources[@]}" macos/tests/*.m -o "$checks/Contents/MacOS/BlueStar"
 codesign --force --sign - "$checks"
 mkdir -p "$scratch/fixtures"
-"$checks/Contents/MacOS/BlueStar" "$scratch/fixtures"
 if [[ -n "${RUNNER_TEMP:-}" ]]; then
-    mkdir -p "$RUNNER_TEMP/pet-verification"
-    cp "$scratch/fixtures"/layout-*.png "$RUNNER_TEMP/pet-verification/"
+    export BS_RENDER_EVIDENCE="$RUNNER_TEMP/pet-verification"
+    mkdir -p "$BS_RENDER_EVIDENCE"
 fi
+"$checks/Contents/MacOS/BlueStar" "$scratch/fixtures"

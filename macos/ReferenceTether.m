@@ -85,6 +85,13 @@ static NSURL *BSFileURL(id value) {
     return url.isFileURL ? url.URLByResolvingSymlinksInPath.URLByStandardizingPath : nil;
 }
 
+@interface BSReferenceAnchor : NSObject
+@property(nonatomic) int edge;
+@property(nonatomic) double fraction;
+@end
+
+@implementation BSReferenceAnchor
+@end
 @interface BSReferenceBinding : NSObject
 @property(nonatomic, strong) id accessibilityWindow;
 @property(nonatomic, strong) NSPanel *panel;
@@ -93,7 +100,7 @@ static NSURL *BSFileURL(id value) {
 @property(nonatomic) NSUInteger foot;
 @property(nonatomic) int edge;
 @property(nonatomic) double fraction;
-@property(nonatomic, copy) NSArray<NSNumber *> *secondaryFeet;
+@property(nonatomic, copy) NSDictionary<NSNumber *, BSReferenceAnchor *> *secondaryFeet;
 @property(nonatomic) BOOL resizing;
 @property(nonatomic) NSRect lastFrame;
 @property(nonatomic) NSPoint expectedOrigin;
@@ -174,7 +181,7 @@ static NSURL *BSFileURL(id value) {
 }
 
 - (BOOL)isFootFree:(NSUInteger)foot {
-    for (BSReferenceBinding *binding in self.bindings) if (binding.foot == foot || [binding.secondaryFeet containsObject:@(foot)]) return NO;
+    for (BSReferenceBinding *binding in self.bindings) if (binding.foot == foot || binding.secondaryFeet[@(foot)]) return NO;
     for (BSReferenceRequest *request in self.opening.allValues) if ((NSUInteger)request.foot == foot) return NO;
     return YES;
 }
@@ -193,7 +200,7 @@ static NSURL *BSFileURL(id value) {
     binding.lastFrame = frame;
     [self.bindings addObject:binding];
     NSArray<NSValue *> *feet = self.footPoints();
-    NSMutableArray<NSNumber *> *secondary = [NSMutableArray array];
+    NSMutableDictionary<NSNumber *, BSReferenceAnchor *> *secondary = [NSMutableDictionary dictionary];
     binding.secondaryFeet = secondary;
     NSUInteger additional = (contact.edge < 2 ? NSHeight(frame) : NSWidth(frame)) >= 360 ? 2 : 1;
     while (secondary.count < additional) {
@@ -210,10 +217,13 @@ static NSURL *BSFileURL(id value) {
             }
         }
         if (best == NSNotFound) break;
-        [secondary addObject:@(best)];
-        binding.secondaryFeet = secondary;
         NSPoint p = feet[best].pointValue;
         BSTContact hit = BSTNearest(BSGeometry(frame), (BSTPoint){p.x, p.y});
+        BSReferenceAnchor *anchor = [BSReferenceAnchor new];
+        anchor.edge = hit.edge;
+        anchor.fraction = hit.fraction;
+        secondary[@(best)] = anchor;
+        binding.secondaryFeet = secondary;
         self.gripChanged(best, 1, YES, BSPoint(hit.point));
     }
     self.gripChanged(foot, 1, YES, BSPoint(contact.point));
@@ -425,12 +435,9 @@ static NSURL *BSFileURL(id value) {
         }
         self.gripChanged(binding.foot, 1, YES, anchor);
         for (NSNumber *index in binding.secondaryFeet) {
-            NSUInteger secondary = index.unsignedIntegerValue;
-            if (secondary >= feet.count) continue;
-            NSPoint p = feet[secondary].pointValue;
-            if (!isfinite(p.x) || !isfinite(p.y)) continue;
-            BSTContact contact = BSTNearest(BSGeometry(frame), (BSTPoint){p.x, p.y});
-            self.gripChanged(secondary, 1, YES, BSPoint(contact.point));
+            BSReferenceAnchor *grip = binding.secondaryFeet[index];
+            NSPoint point = BSPoint(BSTAnchor(BSGeometry(frame), grip.edge, grip.fraction));
+            self.gripChanged(index.unsignedIntegerValue, 1, YES, point);
         }
     }
 }

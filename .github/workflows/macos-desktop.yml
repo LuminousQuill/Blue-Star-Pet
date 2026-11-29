@@ -25,7 +25,7 @@ jobs:
           path: ${{ runner.temp }}/distribution/*.zip
           retention-days: 14
       - uses: actions/upload-artifact@v4
-        if: success()
+        if: always()
         with:
           name: Mac-render-checks
           path: ${{ runner.temp }}/pet-verification/

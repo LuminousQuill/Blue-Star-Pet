@@ -18,7 +18,30 @@ static NSPoint Fit(NSPoint point, NSRect work) {
     NSPoint _home, _from, _bend, _to;
     BOOL _hasHome;
     NSTimeInterval _last, _wait, _started, _duration;
+    NSUInteger _cueBag[4], _cuesLeft;
+    BOOL _hasPlayedCue;
     __weak BSPetView *_view;
+}
+
+- (instancetype)init {
+    self = [super init];
+    if (self) for (NSUInteger i = 0; i < 4; ++i) _cueBag[i] = i;
+    return self;
+}
+
+- (NSString *)nextDriftCue {
+    NSArray<NSString *> *cues = @[@"roam", @"roamecho", @"roamundertow", @"roamveil"];
+    NSUInteger first = 0;
+    if (!_cuesLeft) {
+        _cuesLeft = cues.count;
+        if (_hasPlayedCue) first = 1;
+    }
+    NSUInteger slot = first + arc4random_uniform((uint32_t)(_cuesLeft - first));
+    NSUInteger index = _cueBag[slot];
+    _cueBag[slot] = _cueBag[--_cuesLeft];
+    _cueBag[_cuesLeft] = index;
+    _hasPlayedCue = YES;
+    return cues[index];
 }
 
 - (void)reset {
@@ -68,7 +91,7 @@ static NSPoint Fit(NSPoint point, NSRect work) {
         _view.blinkHeading = NSMakePoint((_to.x - _from.x) / best, (_from.y - _to.y) / best);
         [_view reactToBlink:NO];
     }
-    if (play) play(blink ? @"blink" : @"roam");
+    if (play) play(blink ? @"blink" : [self nextDriftCue]);
 }
 
 - (void)tickAt:(NSTimeInterval)now window:(NSWindow *)window view:(BSPetView *)view

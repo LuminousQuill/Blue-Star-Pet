@@ -1,4 +1,6 @@
 #import "../ReferenceTether.h"
+#import "../PetView.h"
+#import "../OrbitShelf.h"
 #include <assert.h>
 
 @interface BSTestReferenceTether : BSReferenceTether
@@ -22,11 +24,68 @@ static NSWindow *BSTestWindow(NSURL *url) {
     return nil;
 }
 
+@interface BSTestDropView : BSPetView
+@end
+
+@implementation BSTestDropView
+- (NSInteger)partAtPoint:(NSPoint)point { return 0; }
+- (BOOL)heartAtPoint:(NSPoint)point { return NO; }
+@end
+
+@interface BSTestFinderDrop : NSObject
+@property(nonatomic, strong) NSPasteboard *draggingPasteboard;
+@property(nonatomic) NSPoint draggingLocation;
+@end
+
+@implementation BSTestFinderDrop
+- (id)draggingSource { return nil; }
+- (NSInteger)draggingSequenceNumber { return 1; }
+- (NSDragOperation)draggingSourceOperationMask { return NSDragOperationCopy | NSDragOperationMove | NSDragOperationGeneric; }
+@end
+
+@interface BSTestFinderDropDelegate : NSObject <BSPetViewDelegate>
+@property(nonatomic, strong) BSReferenceTether *tether;
+@property(nonatomic) NSUInteger drops;
+@end
+
+@implementation BSTestFinderDropDelegate
+- (void)petMouseDown:(NSEvent *)event { (void)event; }
+- (void)petMouseDragged:(NSEvent *)event { (void)event; }
+- (void)petMouseUp:(NSEvent *)event { (void)event; }
+- (void)petRightMouseDown:(NSEvent *)event { (void)event; }
+- (void)petFileHoverChanged:(BOOL)active { (void)active; }
+- (BOOL)petOfferFiles:(NSArray<NSURL *> *)urls { (void)urls; return NO; }
+- (BOOL)petCanPinURL:(NSURL *)url nearFoot:(NSInteger)foot { return [self.tether canPinURL:url nearFoot:foot]; }
+- (BOOL)petPinURL:(NSURL *)url nearFoot:(NSInteger)foot {
+    self.drops++;
+    return [self.tether openAndPinURL:url nearFoot:foot];
+}
+@end
+
+static void BSTestDropFromFinder(NSWindow *pet, BSReferenceTether *tether, NSURL *url) {
+    BSTestDropView *view = [[BSTestDropView alloc] initWithFrame:pet.contentView.bounds];
+    pet.contentView = view;
+    view.orbitShelf = [BSOrbitShelf new];
+    BSTestFinderDropDelegate *delegate = [BSTestFinderDropDelegate new];
+    delegate.tether = tether;
+    view.petDelegate = delegate;
+    BSTestFinderDrop *finder = [BSTestFinderDrop new];
+    finder.draggingPasteboard = [NSPasteboard pasteboardWithUniqueName];
+    finder.draggingLocation = [view convertPoint:NSMakePoint(30, 24) toView:nil];
+    assert([finder.draggingPasteboard writeObjects:@[url]]);
+    id<NSDraggingInfo> drag = (id<NSDraggingInfo>)finder;
+    id<NSDraggingDestination> destination = view;
+    assert([destination draggingEntered:drag] == NSDragOperationCopy);
+    assert([destination prepareForDragOperation:drag]);
+    assert([destination performDragOperation:drag] && delegate.drops == 1);
+    [finder.draggingPasteboard releaseGlobally];
+}
 void BSRunTetherChecks(NSURL *temporaryDirectory) {
     NSWindow *pet = [[NSWindow alloc] initWithContentRect:NSMakeRect(160, 320, 160, 160)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     pet.releasedWhenClosed = NO;
     NSMutableIndexSet *grips = [NSMutableIndexSet indexSet];
+    NSMutableDictionary<NSNumber *, NSValue *> *anchors = [NSMutableDictionary dictionary];
     NSMutableArray<NSURL *> *restored = [NSMutableArray array];
     NSMutableArray<NSURL *> *flung = [NSMutableArray array];
     __block NSUInteger attached = 0;
@@ -42,8 +101,10 @@ void BSRunTetherChecks(NSURL *temporaryDirectory) {
         if (bound) {
             assert(progress == 1 && isfinite(contact.x) && isfinite(contact.y));
             [grips addIndex:foot];
+            anchors[@(foot)] = [NSValue valueWithPoint:contact];
         } else if (!progress) {
             [grips removeIndex:foot];
+            [anchors removeObjectForKey:@(foot)];
         }
     } fileDetached:^(NSURL *url, BOOL restoreStar) {
         [restoreStar ? restored : flung addObject:url];
@@ -58,7 +119,8 @@ void BSRunTetherChecks(NSURL *temporaryDirectory) {
     }
     for (NSUInteger i = 0; i < 3; i++) {
         NSUInteger previous = grips.count;
-        assert([tether openPreviewAndPinURL:files[i] nearFoot:-1]);
+        if (i == 0) BSTestDropFromFinder(pet, tether, files[i]);
+        else assert([tether openPreviewAndPinURL:files[i] nearFoot:-1]);
         for (NSUInteger wait = 0; tether.count < i + 1 && wait < 100; wait++) BSTestTick(tether, NO);
         assert(grips.count >= previous + 2 && tether.count == i + 1);
         NSWindow *window = BSTestWindow(files[i]);
@@ -68,19 +130,27 @@ void BSRunTetherChecks(NSURL *temporaryDirectory) {
     for (NSUInteger i = 0; i < 8; i++) BSTestTick(tether, NO);
 
     NSWindow *first = BSTestWindow(files[0]);
-    NSPoint oldOrigin = first.frame.origin;
+    NSArray<NSWindow *> *windows = @[first, BSTestWindow(files[1]), BSTestWindow(files[2])];
+    NSMutableArray<NSValue *> *starts = [NSMutableArray array];
+    for (NSWindow *window in windows) [starts addObject:[NSValue valueWithPoint:window.frame.origin]];
     NSPoint origin = pet.frame.origin;
     [pet setFrameOrigin:NSMakePoint(origin.x + 30, origin.y)];
     BSTestTick(tether, YES);
-    assert(first.frame.origin.x > oldOrigin.x && tether.count == 3);
+    for (NSUInteger i = 0; i < windows.count; i++) assert(windows[i].frame.origin.x > starts[i].pointValue.x);
+    assert(tether.count == 3);
 
     // Let the programmatic motion settle before simulating a user drag.
     for (NSUInteger i = 0; i < 12; i++) BSTestTick(tether, NO);
     NSRect resized = first.frame;
+    NSPoint contact = anchors[@0].pointValue;
+    CGFloat fraction = (contact.y - resized.origin.y) / NSHeight(resized);
     tether.testDown = YES;
     [first setFrame:NSMakeRect(resized.origin.x, resized.origin.y - 35, resized.size.width, resized.size.height + 35) display:NO];
     BSTestTick(tether, NO);
     assert(tether.count == 3 && first.frame.size.height > resized.size.height);
+    NSPoint updated = anchors[@0].pointValue;
+    assert(fabs(updated.x - NSMinX(first.frame)) < 1.0);
+    assert(fabs(updated.y - (NSMinY(first.frame) + fraction * NSHeight(first.frame))) < 1.0);
     tether.testDown = NO;
     for (NSUInteger i = 0; i < 10; i++) BSTestTick(tether, NO);
     NSRect before = first.frame;

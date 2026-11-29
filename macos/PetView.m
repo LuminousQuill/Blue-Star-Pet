@@ -56,6 +56,7 @@ static const struct {
     {7, 0, {0,1,2,3,4,5,6}, {{-25,14},{-32,-13},{-13,0},{0,-19},{13,0},{32,-13},{25,14}}},
     {8, 0, {0,1,2,3,4,5,6}, {{-24,-13},{-30,1},{-20,14},{0,19},{18,10},{27,-12},{11,0},{-8,2}}},
 };
+enum { BSChartCount = sizeof(Charts) / sizeof(Charts[0]) };
 
 enum { MeteorSamples = 48 };
 typedef struct {
@@ -131,7 +132,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     CGFloat _stageBeginningOpacity;
     BOOL _gripTargetValid[BSLegCount], _stageAppearing, _blink;
     NSInteger _idleAct, _idleIndex, _pointFeet[3], _mealTier, _hoverFoot, _lastLevel;
-    NSUInteger _chartIndex;
+    NSUInteger _chartIndex, _chartBag[BSChartCount], _chartsLeft, _chartAngle;
     CFTimeInterval _idleStart, _nextIdle, _mealAt, _ejectAt, _stageAt, _grandAt, _upgradeAt;
     NSPanel *_meteorPanel;
     BSMeteorTrack _meteorTracks[2];
@@ -153,6 +154,8 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     _mealAt = _ejectAt = _stageAt = _grandAt = _upgradeAt = -INFINITY;
     _lastLevel = -1;
     _meteorPattern = -1;
+    _chartIndex = NSNotFound;
+    for (NSUInteger i = 0; i < BSChartCount; ++i) _chartBag[i] = i;
     for (NSInteger i = 0; i < 3; ++i) _pointFeet[i] = -1;
     _hoverFoot = -1;
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
@@ -254,6 +257,20 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
     NSMutableArray<NSNumber *> *feet = [NSMutableArray arrayWithCapacity:26];
     for (NSInteger i = first; i < first + 26; ++i) [feet addObject:@(i)];
     return feet;
+}
+
+- (void)selectChart {
+    BOOL first = _chartIndex == NSNotFound;
+    if (!_chartsLeft) _chartsLeft = BSChartCount;
+    NSUInteger index = arc4random_uniform((uint32_t)_chartsLeft);
+    if (_chartsLeft == BSChartCount && !first) {
+        // The last draw of the previous bag occupies its first slot.
+        index = 1 + arc4random_uniform(BSChartCount - 1);
+    }
+    _chartIndex = _chartBag[index];
+    _chartBag[index] = _chartBag[--_chartsLeft];
+    _chartBag[_chartsLeft] = _chartIndex;
+    _chartAngle = (_chartAngle + (first ? arc4random_uniform(8) : 2 + arc4random_uniform(5))) % 8;
 }
 
 - (void)prepareMeteor {
@@ -395,7 +412,7 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
         _idleWeight = 1;
         CGFloat side = arc4random_uniform(2) ? 1 : -1;
         _idleDirection = NSMakePoint(side, -.28);
-        if (_idleAct == BSChart) _chartIndex = (_chartIndex + 1) % (sizeof(Charts) / sizeof(Charts[0]));
+        if (_idleAct == BSChart) [self selectChart];
         if (_idleAct == BSMeteor) [self prepareMeteor];
         for (NSInteger i = 0; i < 3; ++i) _pointFeet[i] = -1;
     }
@@ -771,7 +788,8 @@ static CGPoint MeteorPosition(BSMeteorTrack *track, CGFloat age) {
         CGFloat alpha = w * Beat(age, .30, 2.23, 3.3);
         CGContextSaveGState(context);
         CGContextTranslateCTM(context, side * 18, -71);
-        CGContextScaleCTM(context, side * 1.6, 1.6);
+        CGContextRotateCTM(context, _chartAngle * M_PI / 4);
+        CGContextScaleCTM(context, 1.6, 1.6);
         for (NSUInteger i = 0; i < lines; ++i) {
             CGFloat progress = Ease((age - .12) * lines / 1.48 - i);
             NSUInteger from = i + 1 == count ? i : Charts[chart].from[i];
