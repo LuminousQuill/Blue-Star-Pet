@@ -1,0 +1,26 @@
+name: Mac desktop verification
+
+on:
+  push:
+    branches: [codex/macos-catalina-validation]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the Intel application
+        run: bash macos/build.sh "$RUNNER_TEMP/distribution"
+      - name: Verify and launch the packaged application
+        run: bash macos/verify.sh "$RUNNER_TEMP/distribution/Blue-Star-Pet-macOS-Catalina-Intel.zip"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: Blue-Star-Pet-macOS-Catalina-Intel
+          path: ${{ runner.temp }}/distribution/*.zip
+          retention-days: 14
