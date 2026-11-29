@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>zh-Hans</string>
+    <key>CFBundleDisplayName</key>
+    <string>碧蓝新星桌宠</string>
+    <key>CFBundleExecutable</key>
+    <string>BlueStar</string>
+    <key>CFBundleIconFile</key>
+    <string>BlueStar.icns</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.luminousquill.bluestarpet.macos</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>Blue Star Pet</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.3.0</string>
+    <key>CFBundleVersion</key>
+    <string>3</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>仅在你选择「回归星之怀抱」并确认后，请 Finder 清空废纸篓。</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>10.15.7</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+</dict>
+</plist>
