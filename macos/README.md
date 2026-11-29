@@ -1,10 +1,10 @@
-# 碧蓝新星桌宠 · Mac 1.0
+# 碧蓝新星桌宠 · Mac v1.3.0
 
 适用机型为运行 **macOS Catalina 10.15.7 的 Intel Mac**。Mac 版使用原生 AppKit 窗口，随应用包提供音效和美术。
 
 ## 安装与互动
 
-1. 在 Finder 解压 `Blue-Star-Pet-macOS-Catalina-Intel.zip`。
+1. 下载并在 Finder 解压 [Intel Mac 安装包](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-macOS-Catalina-Intel.zip)。
 2. 把 `Blue Star Pet.app` 拖到「应用程序」，双击启动。
 3. 右键点击桌宠，或在菜单栏「碧蓝新星」中打开「工作指令」。如果桌宠离开了视线，可从菜单栏找回来。
 

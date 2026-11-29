@@ -2,7 +2,7 @@
   "schema_version": 1,
   "project": {
     "name": "Blue-Star Pet",
-    "description": "以碧蓝新星为原型的 Windows 同人桌宠，支持共鸣、文件星轨与窗口夹持。",
+    "description": "以碧蓝新星为原型的 Windows 与 Intel Mac 同人桌宠，支持共鸣、文件星轨与窗口夹持。",
     "repository": "LuminousQuill/Blue-Star-Pet"
   },
   "release": {
@@ -24,6 +24,13 @@
     {
       "path": "src/AssemblyInfo.cs",
       "pattern": "AssemblyFileVersion\\(\"(?P<version>\\d+\\.\\d+\\.\\d+)\\.0\"\\)"
+    },
+    {
+      "path": "macos/Info.plist",
+      "pattern": "<key>CFBundleShortVersionString</key>\\s*<string>(?P<version>\\d+\\.\\d+\\.\\d+)</string>"
+    }, {
+      "path": "macos/README.md",
+      "pattern": "桌宠 · Mac v(?P<version>\\d+\\.\\d+\\.\\d+)"
     }
   ],
   "readme": {
@@ -58,5 +65,11 @@
     "description": "Windows 便携运行包，包含嵌入素材的 BlueStar.exe、使用说明和项目/素材声明。",
     "required": true,
     "download_name": "Blue-Star-Pet-Windows.zip"
+  }, {
+    "path": "release-build/Blue-Star-Pet-macOS-Catalina-Intel.zip",
+    "role": "standard",
+    "description": "Intel Mac 应用包，最低系统版本为 macOS Catalina 10.15.7。",
+    "required": true,
+    "download_name": "Blue-Star-Pet-macOS-Catalina-Intel.zip"
   }]
 }

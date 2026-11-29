@@ -20,6 +20,9 @@ test -x "$binary"
 xcrun lipo "$binary" -verify_arch x86_64
 codesign --verify --deep --strict --verbose=2 "$app"
 test "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = 10.15.7
+windows_version="$(sed -n 's/.*AssemblyInformationalVersion("\([^"]*\)").*/\1/p' "$(dirname "$0")/../src/AssemblyInfo.cs")"
+test -n "$windows_version"
+test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = "$windows_version"
 sw_vers
 uname -m
 otool -L "$binary"
