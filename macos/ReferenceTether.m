@@ -335,24 +335,36 @@ static NSURL *BSFileURL(id value) {
     if (self.lastTick && now - self.lastTick < 1.0 / 40.0) return;
     CGFloat dt = self.lastTick ? MIN(now - self.lastTick, 0.1) : 1.0 / 40.0;
     self.lastTick = now;
-    NSArray<NSValue *> *feet = self.footPoints();
     BOOL down = [self mouseDown];
+    BOOL startedPress = down && !self.wasDown;
+    self.wasDown = down;
+    BOOL mayCatch = startedPress && !dragging && self.count + self.opening.count < BSLimit;
+    BOOL usesExternalWindow = self.candidate != nil;
+    for (BSReferenceBinding *binding in self.bindings) {
+        if (binding.accessibilityWindow) usesExternalWindow = YES;
+    }
+    if (!self.count && !self.candidate && !mayCatch) {
+        self.hasPreviousMouse = NO;
+        return;
+    }
     NSPoint mouse = [self mouseLocation];
     self.dragSpeed = self.hasPreviousMouse ? hypot(mouse.x - self.previousMouse.x, mouse.y - self.previousMouse.y) / dt : 0;
     self.previousMouse = mouse;
     self.hasPreviousMouse = YES;
-    BOOL trusted = AXIsProcessTrusted();
+    mayCatch = mayCatch && !NSPointInRect(mouse, self.petWindow.frame);
+    BOOL trusted = (mayCatch || usesExternalWindow) && [self hasWindowAccess];
     if (!down || dragging) self.windowDriver = nil;
     if (!trusted || dragging || self.count + self.opening.count >= BSLimit) {
         [self clearCandidate];
-    } else if (down && !self.wasDown) {
+    } else if (startedPress) {
         [self clearCandidate];
-        if (!NSPointInRect(mouse, self.petWindow.frame)) {
+        if (mayCatch) {
             self.candidate = [self windowAt:mouse];
             self.candidateFrame = [self frameFor:self.candidate];
         }
     }
-    self.wasDown = down;
+    if (!self.count && !self.candidate) return;
+    NSArray<NSValue *> *feet = self.footPoints();
     [self trackCandidate:feet now:now mouseDown:down];
 
     NSMutableArray<NSValue *> *frames = [NSMutableArray array];

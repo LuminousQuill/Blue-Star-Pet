@@ -12,6 +12,7 @@
 @property(nonatomic, strong) NSTimer *timer;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSTextField *> *sliderLabels;
 @property(nonatomic) NSInteger page;
+@property(nonatomic) NSPoint anchor;
 @property(nonatomic) BOOL displayingFocus;
 @property(nonatomic) int enteredMinutes;
 @property(nonatomic) int enteredSeconds;
@@ -135,6 +136,7 @@
 }
 
 - (void)insight:(NSDictionary *)state {
+    [self label:@"计时结束时，心核将释放一次新星之声" at:NSMakeRect(13, 332, 350, 22) in:self.body];
     NSInteger remaining = [state[@"insightRemaining"] integerValue];
     self.displayingFocus = remaining > 0;
     if (self.displayingFocus) {
@@ -163,26 +165,55 @@
 - (void)communication:(NSDictionary *)state {
     NSInteger pending = [state[@"pendingCount"] integerValue];
     NSString *title = pending ? [NSString stringWithFormat:@"请求归还（%ld）", (long)pending] : @"请求归还";
-    NSButton *restore = [self button:title key:@"restoreFiles" at:NSMakeRect(12, 304, 350, 36) in:self.body];
-    restore.enabled = pending > 0;
+    [self button:title key:@"restoreFiles" at:NSMakeRect(12, 304, 350, 36) in:self.body];
     [self button:@"回归星之怀抱" key:@"embrace" at:NSMakeRect(12, 251, 350, 36) in:self.body];
     [self button:@"允许操控外部窗口" key:@"requestAccessibility" at:NSMakeRect(12, 188, 350, 36) in:self.body];
     [self button:@"抬起已钉住的参照" key:@"raiseReferences" at:NSMakeRect(12, 138, 350, 36) in:self.body];
     [self button:@"打开置顶参照预览…" key:@"previewReference" at:NSMakeRect(12, 88, 350, 36) in:self.body];
 }
 
-- (void)repression {
-    [self button:@"压迫一击" key:@"strike" at:NSMakeRect(12, 307, 350, 38) in:self.body];
+- (void)placePanel {
+    NSPoint point = self.anchor;
+    NSScreen *screen = NSScreen.screens.firstObject;
+    for (NSScreen *candidate in NSScreen.screens) {
+        if (NSPointInRect(point, candidate.frame)) {
+            screen = candidate;
+            break;
+        }
+    }
+    NSRect visible = screen.visibleFrame;
+    NSRect frame = self.panel.frame;
+    frame.origin.x = MAX(NSMinX(visible), MIN(point.x + 9, NSMaxX(visible) - NSWidth(frame)));
+    frame.origin.y = MAX(NSMinY(visible), MIN(point.y - NSHeight(frame), NSMaxY(visible) - NSHeight(frame)));
+    [self.panel setFrame:frame display:NO];
 }
 
 - (void)render {
-    NSDictionary *state = self.read() ?: @{};
     NSView *container = self.panel.contentView;
     container.subviews = @[];
     self.minutes = nil;
     self.seconds = nil;
     self.status = nil;
+    self.body = nil;
     [self.sliderLabels removeAllObjects];
+    NSSize size = self.page < 0 ? NSMakeSize(292, 190) : NSMakeSize(392, 432);
+    if (!NSEqualSizes(size, container.bounds.size)) {
+        [self.panel setContentSize:size];
+        [self placePanel];
+    }
+    if (self.page >= 0) {
+        NSDictionary *state = self.read() ?: @{};
+        [self button:@"返回" key:@"back" at:NSMakeRect(12, 383, 82, 30) in:container];
+        self.body = [[NSView alloc] initWithFrame:NSMakeRect(7, 8, 376, 360)];
+        [container addSubview:self.body];
+        switch (self.page) {
+            case 1: [self insight:state]; break;
+            case 2: [self communication:state]; break;
+            default: [self instinct:state]; break;
+        }
+        [self.panel recalculateKeyViewLoop];
+        return;
+    }
     NSArray<NSString *> *titles = @[@"本能", @"洞察", @"沟通", @"压迫"];
     NSArray<NSColor *> *colors = @[
         [NSColor colorWithRed:0.93 green:0.38 blue:0.43 alpha:1],
@@ -191,28 +222,20 @@
         [NSColor colorWithRed:0.40 green:0.83 blue:0.72 alpha:1]
     ];
     for (NSUInteger i = 0; i < titles.count; i++) {
-        NSButton *button = [self button:titles[i] key:@"page" at:NSMakeRect(10 + 94 * i, 376, 90, 46) in:container];
+        NSButton *button = [self button:titles[i] key:@"page" at:NSMakeRect(14 + 138 * (i % 2), 14 + 87 * (1 - i / 2), 126, 75) in:container];
         button.tag = (NSInteger)i;
         button.bordered = NO;
         button.wantsLayer = YES;
         button.layer.cornerRadius = 8;
-        button.layer.borderWidth = self.page == (NSInteger)i ? 2 : 1;
-        button.layer.borderColor = [colors[i] colorWithAlphaComponent:self.page == (NSInteger)i ? 1 : 0.42].CGColor;
-        button.layer.backgroundColor = [colors[i] colorWithAlphaComponent:0.14].CGColor;
+        button.layer.borderWidth = 1;
+        button.layer.borderColor = [colors[i] colorWithAlphaComponent:0.65].CGColor;
+        button.layer.backgroundColor = [colors[i] colorWithAlphaComponent:0.23].CGColor;
         button.attributedTitle = [[NSAttributedString alloc] initWithString:titles[i] attributes:@{
             NSForegroundColorAttributeName:colors[i],
             NSFontAttributeName:[NSFont systemFontOfSize:15 weight:NSFontWeightSemibold]}];
     }
-    self.body = [[NSView alloc] initWithFrame:NSMakeRect(7, 8, 376, 360)];
-    [container addSubview:self.body];
-    switch (self.page) {
-        case 1: [self insight:state]; break;
-        case 2: [self communication:state]; break;
-        case 3: [self repression]; break;
-        default: [self instinct:state]; break;
-    }
+    [self.panel recalculateKeyViewLoop];
 }
-
 static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
     if (!input.length || input.length > 3 ||
         [input rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet]].location != NSNotFound)
@@ -223,13 +246,18 @@ static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
 
 - (void)controlChanged:(NSControl *)sender {
     NSString *key = sender.identifier;
-    if ([key isEqual:@"page"]) {
+    if ([key isEqual:@"page"] && sender.tag == 3) {
+        [self close];
+        self.action(@"strike", nil);
+        return;
+    }
+    if ([key isEqual:@"page"] || [key isEqual:@"back"]) {
         if (self.minutes) {
             [self.panel makeFirstResponder:nil];
             self.enteredMinutes = MIN(self.minutes.intValue, 999);
             self.enteredSeconds = MIN(self.seconds.intValue, 59);
         }
-        self.page = sender.tag;
+        self.page = [key isEqual:@"back"] ? -1 : sender.tag;
         [self render];
         return;
     }
@@ -284,19 +312,10 @@ static BOOL BSReadTime(NSString *input, NSInteger max, NSInteger *number) {
         self.panel.releasedWhenClosed = NO;
         self.panel.collectionBehavior = NSWindowCollectionBehaviorMoveToActiveSpace | NSWindowCollectionBehaviorFullScreenAuxiliary;
     }
+    self.anchor = point;
+    self.page = -1;
     [self render];
-    NSScreen *screen = NSScreen.screens.firstObject;
-    for (NSScreen *candidate in NSScreen.screens) {
-        if (NSPointInRect(point, candidate.frame)) {
-            screen = candidate;
-            break;
-        }
-    }
-    NSRect visible = screen.visibleFrame;
-    NSRect frame = self.panel.frame;
-    frame.origin.x = MAX(NSMinX(visible), MIN(point.x + 9, NSMaxX(visible) - NSWidth(frame)));
-    frame.origin.y = MAX(NSMinY(visible), MIN(point.y - NSHeight(frame), NSMaxY(visible) - NSHeight(frame)));
-    [self.panel setFrame:frame display:NO];
+    [self placePanel];
     [self.panel makeKeyAndOrderFront:nil];
     [self.timer invalidate];
     __weak BSWorkPanel *weakSelf = self;

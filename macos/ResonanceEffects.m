@@ -204,7 +204,11 @@ static NSArray<NSValue *> *ReflectedCenters(NSPoint origin, NSRect screen, CGFlo
 
 - (void)tick
 {
-    NSTimeInterval time = CACurrentMediaTime();
+    [self tickAt:CACurrentMediaTime()];
+}
+
+- (void)tickAt:(NSTimeInterval)time
+{
     for (NSPanel *panel in self.panels.copy) {
         BSEffectView *view = (BSEffectView *)panel.contentView;
         CGFloat t = (time-view.born)/view.lifetime;
@@ -298,7 +302,23 @@ static NSArray<NSValue *> *ReflectedCenters(NSPoint origin, NSRect screen, CGFlo
         panel.contentView = view;
         [newPanels addObject:panel];
     }
-    for (NSPanel *panel in newPanels) [panel orderFrontRegardless];
+    for (NSPanel *panel in newPanels) {
+        [panel orderFrontRegardless];
+        BSEffectView *view = (BSEffectView *)panel.contentView;
+        // AppKit may constrain or round the requested frame when ordering the
+        // panel. Translate all three coordinate sets to the actual drawable.
+        NSPoint actual = [view convertPoint:[panel convertPointFromScreen:p] fromView:nil];
+        CGFloat dx = actual.x - view.center.x, dy = actual.y - view.center.y;
+        view.center = actual;
+        if (view.capture) view.captureRect = NSOffsetRect(view.captureRect, dx, dy);
+        NSMutableArray *mirrors = NSMutableArray.array;
+        for (NSValue *point in view.reflections) {
+            NSPoint mirror = point.pointValue;
+            [mirrors addObject:[NSValue valueWithPoint:NSMakePoint(mirror.x+dx, mirror.y+dy)]];
+        }
+        view.reflections = mirrors;
+        view.needsDisplay = YES;
+    }
     [self.panels addObjectsFromArray:newPanels];
     if (self.panels.count && !self.timer) {
         __weak BSResonanceEffects *weakSelf = self;

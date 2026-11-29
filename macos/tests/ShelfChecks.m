@@ -13,6 +13,7 @@
 
 @interface BSResonanceEffects (Fixture)
 - (void)tick;
+- (void)tickAt:(NSTimeInterval)time;
 @end
 
 @interface BSFileOffering (Fixture)
@@ -354,9 +355,15 @@ static void CheckResonance(void)
     NSPanel *primary = [[effects valueForKey:@"panels"] firstObject];
     NSView *small = primary.contentView;
     NSPoint local = [[small valueForKey:@"center"] pointValue];
-    NSCAssert(primary.ignoresMouseEvents && NSPointInRect(local, small.bounds) &&
-              NSEqualPoints(origin, NSMakePoint(primary.frame.origin.x+local.x, primary.frame.origin.y+local.y)),
-              @"Overlay drifted from the desktop source or intercepted the mouse");
+    NSPoint observed = [primary convertPointToScreen:[small convertPoint:local toView:nil]];
+    CGFloat tolerance = 1.0 / MAX(1, primary.backingScaleFactor);
+    NSCAssert(primary.ignoresMouseEvents, @"Overlay intercepted the mouse, panel=%@", primary);
+    NSCAssert(NSPointInRect(local, NSInsetRect(small.bounds, -tolerance, -tolerance)),
+              @"Origin lies outside the overlay. local=%@ bounds=%@ screen=%@ panelFrame=%@",
+              NSStringFromPoint(local), NSStringFromRect(small.bounds), NSStringFromRect(frame), NSStringFromRect(primary.frame));
+    NSCAssert(hypot(origin.x-observed.x, origin.y-observed.y) <= tolerance,
+              @"Overlay source drifted. expected=%@ observed=%@ panelFrame=%@ scale=%g",
+              NSStringFromPoint(origin), NSStringFromPoint(observed), NSStringFromRect(primary.frame), primary.backingScaleFactor);
     NSCAssert(![[small valueForKey:@"reflections"] count], @"Ordinary waves must have a single front");
     CGFloat smallReach = [[small valueForKey:@"radius"] doubleValue];
     [effects close];
@@ -367,13 +374,13 @@ static void CheckResonance(void)
     NSCAssert([[grand valueForKey:@"radius"] doubleValue] > smallReach && mirrors.count,
               @"Grand wave must extend and reflect beyond the ordinary front");
     CGFloat grandLifetime = [[grand valueForKey:@"lifetime"] doubleValue];
-    [grand setValue:@(CACurrentMediaTime() - grandLifetime/2) forKey:@"born"];
-    [effects tick];
+    NSTimeInterval born = [[grand valueForKey:@"born"] doubleValue];
+    [effects tickAt:born + grandLifetime/2];
     CGFloat progress = [[grand valueForKey:@"progress"] doubleValue];
-    NSCAssert(progress >= .49 && progress < .9, @"Clock should advance the front");
-    [grand setValue:@(CACurrentMediaTime() - grandLifetime - 1) forKey:@"born"];
-    [effects tick];
-    NSCAssert(![[effects valueForKey:@"panels"] containsObject:grand.window], @"Expired front must be removed");
+    NSCAssert(fabs(progress-.5) < .01, @"Clock should advance the front, progress=%g", progress);
+    NSWindow *expired = grand.window;
+    [effects tickAt:born + grandLifetime + 1];
+    NSCAssert(expired && ![[effects valueForKey:@"panels"] containsObject:expired], @"Expired front must be removed");
     [effects close];
     NSCAssert(![[effects valueForKey:@"panels"] count] && ![effects valueForKey:@"timer"], @"Close must remove windows and stop the animation timer");
 }

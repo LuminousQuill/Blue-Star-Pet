@@ -39,6 +39,17 @@ void BSRunWorkChecks(void) {
     }
     assert(window.isVisible);
     NSView *content = window.contentView;
+    assert(content.subviews.count == 4 && !BSFindControl(content, @"volume", -1));
+    NSControl *upperLeft = BSFindControl(content, @"page", 0);
+    NSControl *upperRight = BSFindControl(content, @"page", 1);
+    NSControl *lowerLeft = BSFindControl(content, @"page", 2);
+    NSControl *lowerRight = BSFindControl(content, @"page", 3);
+    assert(upperLeft && upperRight && lowerLeft && lowerRight);
+    assert(NSMinX(upperLeft.frame) == NSMinX(lowerLeft.frame) && NSMinX(upperRight.frame) == NSMinX(lowerRight.frame));
+    assert(NSMinY(upperLeft.frame) == NSMinY(upperRight.frame) && NSMinY(lowerLeft.frame) == NSMinY(lowerRight.frame));
+    assert(NSMinY(upperLeft.frame) > NSMinY(lowerLeft.frame));
+    BSDispatch(upperLeft);
+    assert(BSFindControl(content, @"back", -1) && !BSFindControl(content, @"page", 0));
     NSSlider *volume = (NSSlider *)BSFindControl(content, @"volume", -1);
     NSSlider *wave = (NSSlider *)BSFindControl(content, @"wave", -1);
     NSSlider *size = (NSSlider *)BSFindControl(content, @"size", -1);
@@ -62,6 +73,8 @@ void BSRunWorkChecks(void) {
         assert([state[key] intValue] == 1);
     }
 
+    BSDispatch(BSFindControl(content, @"back", -1));
+    assert(content.subviews.count == 4);
     BSDispatch(BSFindControl(content, @"page", 1));
     BSDispatch(BSFindControl(content, @"preset", 5));
     BSDispatch(BSFindControl(content, @"insightStart", -1));
@@ -78,27 +91,23 @@ void BSRunWorkChecks(void) {
     BSDispatch(BSFindControl(content, @"insightStart", -1));
     assert([state[@"insightRemaining"] intValue] == 69);
     BSDispatch(BSFindControl(content, @"insightCancel", -1));
+    BSDispatch(BSFindControl(content, @"back", -1));
+    state[@"pendingCount"] = @0;
     BSDispatch(BSFindControl(content, @"page", 2));
     BSDispatch(BSFindControl(content, @"restoreFiles", -1));
     assert([events.lastObject isEqual:@"restoreFiles"] && !window.isVisible);
     [panel showAtScreenPoint:anchor];
-    BSDispatch(BSFindControl(content, @"embrace", -1));
-    assert([events.lastObject isEqual:@"embrace"]);
-    [panel showAtScreenPoint:anchor];
     BSDispatch(BSFindControl(content, @"page", 3));
-    BSDispatch(BSFindControl(content, @"strike", -1));
-    assert([events.lastObject isEqual:@"strike"]);
-    [panel showAtScreenPoint:anchor];
-    BSDispatch(BSFindControl(content, @"page", 2));
-    for (NSString *key in @[@"raiseReferences", @"requestAccessibility", @"previewReference"]) {
+    assert([events.lastObject isEqual:@"strike"] && !window.isVisible);
+    for (NSString *key in @[@"embrace", @"raiseReferences", @"requestAccessibility", @"previewReference"]) {
         [panel showAtScreenPoint:anchor];
+        BSDispatch(BSFindControl(content, @"page", 2));
         BSDispatch(BSFindControl(content, key, -1));
         assert([events.lastObject isEqual:key]);
     }
-    [panel showAtScreenPoint:anchor];
-    BSDispatch(BSFindControl(content, @"page", 0));
     for (NSString *key in @[@"findPet", @"openTrash", @"quit"]) {
         [panel showAtScreenPoint:anchor];
+        BSDispatch(BSFindControl(content, @"page", 0));
         BSDispatch(BSFindControl(content, key, -1));
         assert([events.lastObject isEqual:key]);
     }
