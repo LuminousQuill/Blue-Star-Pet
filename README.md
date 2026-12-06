@@ -1,6 +1,6 @@
 # Blue-Star Pet
 
-当前版本：**v1.3.0** · [版本说明](docs/releases/v1.3.0.md) · [所有版本](#all-releases)
+当前版本：**v1.5.0** · [版本说明](docs/releases/v1.5.0.md) · [所有版本](#all-releases)
 
 **本项目完全由 Codex 制作。**
 
@@ -8,7 +8,7 @@
 
 > 本桌宠为非官方同人项目，与游戏开发商 Project Moon 无隶属或合作关系。「碧蓝新星」的原作设定，以及本项目引用的《脑叶公司》《废墟图书馆》游戏音频等原作素材，其相关权利归 Project Moon 及相应权利人所有。
 
-**Intel Mac** 可直接[下载 v1.3.0 安装包](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.3.0/Blue-Star-Pet-macOS-Catalina-Intel.zip)。支持 macOS Catalina 10.15.7，解压后将 `Blue Star Pet.app` 放入「应用程序」。首次打开时，系统可能提示无法验证开发者。详见 [Mac 版使用手册](macos/README.md)。
+**Intel Mac** 可直接[下载 v1.5.0 安装包](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/Blue-Star-Pet-macOS-Catalina-Intel.zip)。支持 macOS Catalina 10.15.7，解压后将 `Blue Star Pet.app` 放入「应用程序」。首次打开时，系统可能提示无法验证开发者。详见 [Mac 版使用手册](macos/README.md)。
 
 ![碧蓝新星桌宠演示](assets/preview.gif)
 
@@ -94,7 +94,7 @@
 
 ## 数据与限制
 
-- 用户设置保存在 Windows/.NET 的本机用户设置目录；音效在启动时展开到本机临时目录供播放。
+- 用户设置保存在 Windows/.NET 的本机用户设置目录。Windows 版所需音效均已嵌入 `BlueStar.exe`，解压后即可使用。
 - 回收文件、还原文件和清空回收站会实际操作 Windows 回收站。请先阅读上方操作说明。
 - 夹持与缩放能力取决于外部查看器；共享标签页或无法识别的窗口可能退回星轨暂存。
 - 常驻动画会使用 CPU/GPU。满充能时释放「新星之声」带有桌面折射，图形开销随分辨率和硬件变化。

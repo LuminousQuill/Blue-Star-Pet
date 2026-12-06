@@ -1,8 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Runtime.InteropServices;
-using System.Windows.Media;
 
 namespace BlueStar
 {
@@ -10,82 +8,119 @@ namespace BlueStar
 
     sealed class PetAudio : IDisposable
     {
-        readonly Dictionary<PetCue,MediaPlayer> players=new Dictionary<PetCue,MediaPlayer>();
+        readonly Dictionary<PetCue,PcmPlayback> players=new Dictionary<PetCue,PcmPlayback>();
+        readonly HashSet<PetCue> invalidResources=new HashSet<PetCue>();
+        readonly PcmPlayback.Output output=new PcmPlayback.Output();
         readonly PetCue[] roamCues={PetCue.Roam,PetCue.RoamUndertow,PetCue.RoamEcho,PetCue.RoamVeil};
         int roamCuesLeft;
-        readonly string directory=Path.Combine(Path.GetTempPath(),"BlueStar-"+Guid.NewGuid().ToString("N"));
-        MediaPlayer foreground, motion;
-        readonly PrerolledPlayback hover, chargeRise;
-        bool enabled, hovering, hoverPlaying, fadingMotion, chargeRisePlayed;
+        PcmPlayback foreground, motion, chargeRise;
+        bool enabled, hovering, hoverPlaying, fadingMotion;
         double gain, hoverEnvelope, motionEnvelope=1, motionFadeSeconds;
+        double hoverCheckDelay;
+        string lastError;
 
         public PetAudio(bool sound,int percent)
         {
             roamCuesLeft=roamCues.Length;
-            Directory.CreateDirectory(directory);
-            try
-            {
-                foreach(PetCue cue in Enum.GetValues(typeof(PetCue)))
-                {
-                    string path=Extract(cue.ToString());
-                    if(cue==PetCue.Attract) { hover=new PrerolledPlayback(path); continue; }
-                    var player=new MediaPlayer();
-                    players.Add(cue,player);
-                    player.Open(new Uri(path));
-                    if(cue==PetCue.Constellation) chargeRise=new PrerolledPlayback(path);
-                }
-                SetVolume(percent);
-                SetEnabled(sound);
-            }
-            catch { Dispose(); throw; }
+            SetVolume(percent);
+            SetEnabled(sound);
         }
 
-        string Extract(string cue)
+        PcmPlayback Load(PetCue cue)
         {
-            string name=cue.ToLowerInvariant()+".wav";
-            string path=Path.Combine(directory,name);
-            using(var input=typeof(PetAudio).Assembly.GetManifestResourceStream(name))
-            using(var file=File.Create(path)) input.CopyTo(file);
-            return path;
+            if(invalidResources.Contains(cue)) return null;
+            string name=cue.ToString().ToLowerInvariant()+".wav";
+            try
+            {
+                using(var stream=typeof(PetAudio).Assembly.GetManifestResourceStream(name))
+                {
+                    if(stream==null) throw new InvalidDataException("Missing embedded WAV.");
+                    using(var reader=new BinaryReader(stream))
+                        return new PcmPlayback(reader.ReadBytes((int)stream.Length),output);
+                }
+            }
+            catch(InvalidDataException e) { Report(cue,name+" "+e.Message); }
+            catch(IOException e) { Report(cue,name+" "+e.Message); }
+            invalidResources.Add(cue);
+            return null;
         }
+
+        PcmPlayback Player(PetCue cue)
+        {
+            PcmPlayback player;
+            if(!players.TryGetValue(cue,out player))
+            {
+                player=Load(cue);
+                if(player!=null) players.Add(cue,player);
+            }
+            return player;
+        }
+
+        bool Start(PetCue cue,PcmPlayback player)
+        {
+            if(player==null) return false;
+            player.Volume=gain;
+            bool started=player.Play();
+            if(player.LastError!=null) Report(cue,player.LastError);
+            return started;
+        }
+
+        void Report(PetCue cue,string error)
+        {
+            if(error!=lastError)
+            {
+                lastError=error;
+                try
+                {
+                    string folder=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"BlueStarPet");
+                    Directory.CreateDirectory(folder);
+                    File.WriteAllText(Path.Combine(folder,"audio-error.txt"),DateTime.UtcNow.ToString("u")+" "+cue+" "+error+Environment.NewLine);
+                }
+                catch(IOException) { }
+                catch(UnauthorizedAccessException) { }
+            }
+        }
+
         public void SetVolume(int percent)
         {
             gain=percent/100.0;
             foreach(var pair in players)
-                pair.Value.Volume=gain*(pair.Value==motion?motionEnvelope:1);
-            hover.SetGain(gain*hoverEnvelope);
-            chargeRise.SetGain(gain);
+                pair.Value.Volume=gain*(pair.Key==PetCue.Attract?hoverEnvelope:pair.Value==motion?motionEnvelope:1);
+            if(chargeRise!=null) chargeRise.Volume=gain;
         }
+
         public void SetEnabled(bool sound)
         {
             enabled=sound;
             if(sound) return;
             foreach(var player in players.Values) player.Stop();
-            if(hoverPlaying) { hover.SetGain(0); hover.Rewind(); }
-            if(chargeRisePlayed) { chargeRise.Rewind(); chargeRisePlayed=false; }
-            motion=null; fadingMotion=false;
-            hovering=hoverPlaying=false;
-            hoverEnvelope=0;
+            if(chargeRise!=null) chargeRise.Stop();
+            foreground=motion=null;
+            fadingMotion=hovering=hoverPlaying=false;
+            hoverEnvelope=hoverCheckDelay=0;
         }
+
         public void Play(PetCue cue)
         {
             if(!enabled) return;
             FadeMotion();
             if(foreground!=null) foreground.Stop();
-            foreground=players[cue]; foreground.Position=TimeSpan.Zero; foreground.Play();
+            foreground=Player(cue);
+            Start(cue,foreground);
         }
+
         public void PlayLayer(PetCue cue)
         {
-            if(!enabled) return;
-            var player=players[cue]; player.Position=TimeSpan.Zero; player.Play();
+            if(enabled) Start(cue,Player(cue));
         }
+
         public void PlayChargeRise()
         {
             if(!enabled) return;
-            if(chargeRisePlayed) chargeRise.Rewind();
-            chargeRisePlayed=true;
-            chargeRise.Play();
+            if(chargeRise==null) chargeRise=Load(PetCue.Constellation);
+            Start(PetCue.Constellation,chargeRise);
         }
+
         public void PlayRoam(Random random)
         {
             if(!enabled) return;
@@ -103,27 +138,51 @@ namespace BlueStar
             roamCues[roamCuesLeft]=cue;
             PlayMotion(cue,0.38);
         }
+
         public void PlayMotion(PetCue cue,double fadeSeconds=0.12)
         {
             if(!enabled) return;
             if(motion!=null) motion.Stop();
-            motion=players[cue]; fadingMotion=false; motionEnvelope=1; motionFadeSeconds=fadeSeconds;
-            motion.Volume=gain; motion.Position=TimeSpan.Zero; motion.Play();
+            motion=Player(cue); fadingMotion=false; motionEnvelope=1; motionFadeSeconds=fadeSeconds;
+            Start(cue,motion);
         }
+
         public void FadeMotion() { fadingMotion=motion!=null; }
+
         public void StartHover()
         {
             if(!enabled) return;
             FadeMotion();
+            var hover=Player(PetCue.Attract);
             hovering=true;
-            if(hoverPlaying && !hover.Ended) return;
-            if(hoverPlaying) hover.Rewind();
-            hoverPlaying=true; hoverEnvelope=1;
-            hover.SetGain(gain); hover.Play();
+            if(hover==null || (!hoverPlaying && hoverCheckDelay>0) || (hoverPlaying && hover.IsPlaying)) return;
+            hoverEnvelope=1;
+            hoverPlaying=Start(PetCue.Attract,hover);
+            hoverCheckDelay=1;
         }
-        public void EndHover() { hovering=false; }
+
+        public void EndHover()
+        {
+            hovering=false;
+            if(!hoverPlaying) hoverCheckDelay=0;
+        }
+
         public void Advance(double dt)
         {
+            if(hovering && hoverCheckDelay>0)
+            {
+                hoverCheckDelay=Math.Max(0,hoverCheckDelay-dt);
+                if(hoverCheckDelay==0)
+                {
+                    var attract=players[PetCue.Attract];
+                    if(!hoverPlaying || attract.NeedsRouteRecovery)
+                    {
+                        hoverPlaying=false;
+                        StartHover();
+                    }
+                    else if(attract.IsPlaying) hoverCheckDelay=1;
+                }
+            }
             if(fadingMotion)
             {
                 motionEnvelope=Math.Max(0,motionEnvelope-dt/motionFadeSeconds);
@@ -132,105 +191,17 @@ namespace BlueStar
             }
             if(!hoverPlaying || (hovering && hoverEnvelope>=1)) return;
             hoverEnvelope=Math.Max(0,Math.Min(1,hoverEnvelope+(hovering?dt/0.035:-dt/0.45)));
-            hover.SetGain(gain*hoverEnvelope);
-            if(hoverEnvelope==0) { hover.Rewind(); hoverPlaying=false; }
+            var hover=players[PetCue.Attract];
+            hover.Volume=gain*hoverEnvelope;
+            if(hoverEnvelope==0) { hover.Stop(); hoverPlaying=false; }
         }
+
         public void Dispose()
         {
             enabled=false;
-            foreach(var player in players.Values) player.Close();
-            if(hover!=null) hover.Dispose();
+            foreach(var player in players.Values) player.Dispose();
             if(chargeRise!=null) chargeRise.Dispose();
-            try
-            {
-                foreach(string file in Directory.GetFiles(directory)) File.Delete(file);
-                Directory.Delete(directory);
-            }
-            catch(IOException) { }
-        }
-    }
-
-    // A paused PCM graph already owns its renderer and samples when the cue starts.
-    sealed class PrerolledPlayback : IDisposable
-    {
-        [ComImport,Guid("56A868B1-0AD4-11CE-B03A-0020AF0BA770"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
-        interface IMediaControl
-        {
-            void Run(); void Pause(); void Stop(); void GetState(int timeout,out int state);
-            void RenderFile([MarshalAs(UnmanagedType.BStr)]string filename);
-        }
-        [ComImport,Guid("56A868B2-0AD4-11CE-B03A-0020AF0BA770"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
-        interface IMediaPosition { double Duration(); void Seek(double seconds); double Position(); }
-        [ComImport,Guid("56A868B3-0AD4-11CE-B03A-0020AF0BA770"),InterfaceType(ComInterfaceType.InterfaceIsDual)]
-        interface IBasicAudio { void PutVolume(int hundredthsOfDb); }
-
-        readonly Uri source;
-        IMediaControl graph;
-        IMediaPosition position;
-        IBasicAudio volume;
-        MediaPlayer fallback;
-        double duration,gain;
-        bool playing,ended;
-
-        public PrerolledPlayback(string path)
-        {
-            source=new Uri(path);
-            try
-            {
-                var cls=Type.GetTypeFromCLSID(new Guid("E436EBB3-524F-11CE-9F53-0020AF0BA770"));
-                graph=(IMediaControl)Activator.CreateInstance(cls);
-                graph.RenderFile(path);
-                position=(IMediaPosition)graph; volume=(IBasicAudio)graph;
-                volume.PutVolume(-10000); duration=position.Duration();
-                graph.Pause(); int state; graph.GetState(150,out state);
-            }
-            catch(COMException) { UseFallback(); }
-            catch(InvalidCastException) { UseFallback(); }
-        }
-        void ReleaseGraph()
-        {
-            if(graph==null) return;
-            Marshal.FinalReleaseComObject(graph); graph=null; position=null; volume=null;
-        }
-        void UseFallback()
-        {
-            ReleaseGraph();
-            fallback=new MediaPlayer { Volume=gain };
-            fallback.MediaEnded+=delegate { ended=true; };
-            fallback.Open(source);
-            if(playing) fallback.Play(); else fallback.Pause();
-        }
-        bool UseGraph(Action action)
-        {
-            if(graph==null) return false;
-            try { action(); return true; }
-            catch(COMException) { UseFallback(); return false; }
-        }
-        public bool Ended
-        {
-            get { UseGraph(delegate { ended=position.Position()>=duration-0.001; }); return ended; }
-        }
-        public void SetGain(double value)
-        {
-            gain=value;
-            if(!UseGraph(delegate { volume.PutVolume(value<=0?-10000:Math.Max(-10000,(int)Math.Round(2000*Math.Log10(value)))); }))
-                fallback.Volume=value;
-        }
-        public void Play()
-        {
-            ended=false; playing=true;
-            if(!UseGraph(delegate { graph.Run(); })) fallback.Play();
-        }
-        public void Rewind()
-        {
-            playing=false; ended=false;
-            if(!UseGraph(delegate { graph.Pause(); position.Seek(0); }))
-            { fallback.Pause(); fallback.Position=TimeSpan.Zero; }
-        }
-        public void Dispose()
-        {
-            ReleaseGraph();
-            if(fallback!=null) fallback.Close();
+            output.Dispose();
         }
     }
 }
