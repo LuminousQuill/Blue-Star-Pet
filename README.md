@@ -105,10 +105,11 @@
 ## 所有版本
 
 <!-- release-catalog:start -->
-最新: [Blue-Star Pet v1.3.0](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.3.0)
+最新: [Blue-Star Pet v1.5.0](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.5.0)
 
 | 版本 | 发布日期 | 版本说明 |
 | --- | --- | --- |
+| `v1.5.0` | 2026-12-06 | [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.5.0) |
 | `v1.3.0` | 2026-11-28 | [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.3.0) |
 | `v1.2.0` | 2026-11-28 | [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.2.0) |
 | `v1.1.0` | 2026-11-28 | [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.1.0) |
@@ -116,6 +117,18 @@
 
 <details>
 <summary><strong>下载文件</strong></summary>
+
+### Blue-Star Pet v1.5.0
+
+版本说明: [查看](https://github.com/LuminousQuill/Blue-Star-Pet/releases/tag/v1.5.0)
+
+- [Blue-Star-Pet-macOS-Catalina-Intel.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/Blue-Star-Pet-macOS-Catalina-Intel.zip) — 14.8 MB
+- [Blue-Star-Pet-Windows.zip](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/Blue-Star-Pet-Windows.zip) — 13.9 MB
+- [FILE_MANIFEST.md](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/FILE_MANIFEST.md) — 705 B
+- [release-manifest.json](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/release-manifest.json) — 1.2 KB
+- [SHA256SUMS.txt](https://github.com/LuminousQuill/Blue-Star-Pet/releases/download/v1.5.0/SHA256SUMS.txt) — 197 B
+- [源码 ZIP](https://github.com/LuminousQuill/Blue-Star-Pet/archive/refs/tags/v1.5.0.zip)
+- [源码 TAR.GZ](https://github.com/LuminousQuill/Blue-Star-Pet/archive/refs/tags/v1.5.0.tar.gz)
 
 ### Blue-Star Pet v1.3.0
 
